@@ -146,11 +146,13 @@ class SourceCache:
             return CacheStatus(status="invalid", error=str(exc))
 
     @staticmethod
-    def snapshot_status(payload: CachedSourcePayload | None, *, ttl_seconds: int) -> CacheStatus:
+    def snapshot_status(
+        payload: CachedSourcePayload | None, *, ttl_seconds: int, now: datetime | None = None
+    ) -> CacheStatus:
         if payload is None:
             return CacheStatus(status="empty")
         retrieved_at = payload.retrieved_at
-        age = max(0, round((datetime.now(UTC) - retrieved_at).total_seconds()))
+        age = max(0, round(((now or datetime.now(UTC)) - retrieved_at).total_seconds()))
         has_success_payload = payload.raw_payload is not None
         status = "fresh" if age <= ttl_seconds and not payload.error else "stale"
         if payload.error:

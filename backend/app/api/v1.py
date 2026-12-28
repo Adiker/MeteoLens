@@ -2,7 +2,6 @@ import csv
 import time
 from datetime import UTC, date, datetime
 from io import StringIO
-from math import asin, cos, radians, sin, sqrt
 from typing import Annotated, Any, Literal, NoReturn
 from urllib.parse import urlencode
 
@@ -14,8 +13,9 @@ from pydantic import BaseModel, Field
 from app.core.config import get_settings
 from app.core.observability import metrics
 from app.core.security import archive_backfill_gate, require_admin
-from app.geometry.loader import get_geometry_store
+from app.geometry.loader import apply_reviewed_station_coordinates, get_geometry_store
 from app.geometry.spatial import (
+    distance_km,
     resolve_warning_geometries,
     warning_matches_spatial_filters,
     warnings_matching_point,
@@ -1223,7 +1223,7 @@ def get_location_summary(
         if station.lat is not None and station.lon is not None
     ]
     station_distances = [
-        (station, _distance_km(lat, lon, station.lat, station.lon))
+        (station, distance_km(lat, lon, station.lat, station.lon))
         for station in stations
     ]
     nearest = [
@@ -1970,40 +1970,10 @@ def _records_from_cache(
         states.append(CacheSourceState(source_key=key, status=status))
     if failure and not records:
         raise failure
-    _apply_reviewed_station_coordinates(
-        [record for record in records if isinstance(record, Station)]
+    apply_reviewed_station_coordinates(
+        [record for record in records if isinstance(record, Station)], get_geometry_store()
     )
     return records
-
-
-def _apply_reviewed_station_coordinates(stations: list[Station]) -> None:
-    """Fill synop station coordinates from the reviewed synop_stations dataset.
-
-    IMGW's synop API publishes no coordinates, so synop stations only become
-    map markers when a reviewed coordinate dataset is cached. Stations without
-    a reviewed match keep lat/lon missing.
-    """
-    store = get_geometry_store()
-    dataset = store.get_dataset("synop_stations")
-    if dataset is None or not dataset.loaded:
-        return
-    for station in stations:
-        if station.station_type != "synop" or station.lat is not None:
-            continue
-        feature = store.find_by_code(dataset_key="synop_stations", code=station.source_id)
-        if (
-            feature is None
-            or feature.geometry_type != "Point"
-            or not isinstance(feature.coordinates, list)
-            or len(feature.coordinates) < 2
-        ):
-            continue
-        station.lon = float(feature.coordinates[0])
-        station.lat = float(feature.coordinates[1])
-        station.coordinate_source = dataset.attribution or dataset.title
-        station.missing_fields = [
-            name for name in station.missing_fields if name not in ("lat", "lon")
-        ]
 
 
 def _warnings_from_cache(cache: SourceCache, states: list[CacheSourceState]) -> list[Warning]:
@@ -2545,14 +2515,3 @@ def _warning_matches(
             basin=None,
         )
     return True
-
-
-def _distance_km(lat_a: float, lon_a: float, lat_b: float, lon_b: float) -> float:
-    radius_km = 6371.0
-    dlat = radians(lat_b - lat_a)
-    dlon = radians(lon_b - lon_a)
-    a = (
-        sin(dlat / 2) ** 2
-        + cos(radians(lat_a)) * cos(radians(lat_b)) * sin(dlon / 2) ** 2
-    )
-    return 2 * radius_km * asin(sqrt(a))

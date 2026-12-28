@@ -17,6 +17,7 @@ from typing import Any
 
 from app.core.config import get_settings
 from app.geometry.validation import validate_dataset
+from app.normalization.models import Station
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +183,35 @@ class GeometryStore:
                 "error": dataset.error,
             }
             for dataset in self.datasets
+        ]
+
+
+def apply_reviewed_station_coordinates(stations: list[Station], store: GeometryStore) -> None:
+    """Fill synop station coordinates from the reviewed synop_stations dataset.
+
+    IMGW's synop API publishes no coordinates, so synop stations only become
+    map markers when a reviewed coordinate dataset is cached. Stations without
+    a reviewed match keep lat/lon missing.
+    """
+    dataset = store.get_dataset("synop_stations")
+    if dataset is None or not dataset.loaded:
+        return
+    for station in stations:
+        if station.station_type != "synop" or station.lat is not None:
+            continue
+        feature = store.find_by_code(dataset_key="synop_stations", code=station.source_id)
+        if (
+            feature is None
+            or feature.geometry_type != "Point"
+            or not isinstance(feature.coordinates, list)
+            or len(feature.coordinates) < 2
+        ):
+            continue
+        station.lon = float(feature.coordinates[0])
+        station.lat = float(feature.coordinates[1])
+        station.coordinate_source = dataset.attribution or dataset.title
+        station.missing_fields = [
+            name for name in station.missing_fields if name not in ("lat", "lon")
         ]
 
 
