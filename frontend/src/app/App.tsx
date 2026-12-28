@@ -28,7 +28,7 @@ function AppShell() {
   useKeyboardShortcuts();
 
   return (
-    <main className="grid h-screen grid-rows-[auto_1fr_auto] bg-background text-foreground">
+    <main className="grid h-screen grid-cols-1 grid-rows-[auto_1fr_auto] bg-background text-foreground">
       <HeaderBar />
       <section className="relative min-h-0 overflow-hidden">
         <MapShell />

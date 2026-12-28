@@ -8,7 +8,13 @@ import { useGeometryDatasetsQuery, useMapLayersQuery } from "../api/queries";
 import { useTimelineFrames } from "../hooks/useTimelineFrames";
 import { cacheStatusLabel } from "../lib/format";
 import { loadedGeometryAttributions } from "../lib/geometryAttribution";
-import { CAPTURE_PNG_EVENT, FLY_TO_EVENT, type FlyToDetail } from "../lib/mapBus";
+import {
+  CAPTURE_PNG_EVENT,
+  FLY_TO_EVENT,
+  REPORT_VIEW_EVENT,
+  type FlyToDetail,
+  type ReportView,
+} from "../lib/mapBus";
 import { LAYERS, STATION_LAYERS, STATION_TYPE_COLOR, WARNING_LAYERS } from "../lib/layers";
 import { decodePermalink } from "../lib/permalink";
 import { useAppStore } from "../store/appStore";
@@ -349,6 +355,22 @@ export function MapShell() {
       map.remove();
     };
   }, []);
+
+  useEffect(() => {
+    const onReport = (event: Event) => {
+      const bounds = mapRef.current?.getBounds();
+      if (!bounds) return;
+      const { detail } = event as CustomEvent<{ view?: ReportView }>;
+      detail.view = {
+        bbox: [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()]
+          .map((value) => value.toFixed(6)).join(","),
+        product_id: overlayEnabled ? timelineLayer?.product_id : undefined,
+        frame_time: overlayEnabled && timelineLayer ? currentFrame?.frame_time ?? undefined : undefined,
+      };
+    };
+    window.addEventListener(REPORT_VIEW_EVENT, onReport);
+    return () => window.removeEventListener(REPORT_VIEW_EVENT, onReport);
+  }, [overlayEnabled, timelineLayer, currentFrame]);
 
   useEffect(() => {
     geometryAttributionsRef.current = [...geometryAttributions, ...notices];

@@ -18,3 +18,18 @@ export function flyTo(detail: FlyToDetail): void {
 export function captureMapPng(): void {
   window.dispatchEvent(new CustomEvent(CAPTURE_PNG_EVENT));
 }
+
+export const REPORT_VIEW_EVENT = "meteolens:report-view";
+export interface ReportView {
+  bbox: string;
+  product_id?: string;
+  frame_time?: string;
+}
+
+/** Read the current bounds on demand, including after a viewport resize.
+ * Never send the PNG, tile addresses or product download URL. */
+export function readReportView(): ReportView | undefined {
+  const detail: { view?: ReportView } = {};
+  window.dispatchEvent(new CustomEvent(REPORT_VIEW_EVENT, { detail }));
+  return detail.view;
+}

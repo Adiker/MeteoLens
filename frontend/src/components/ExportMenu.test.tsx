@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as mapBus from "../lib/mapBus";
@@ -39,6 +39,8 @@ describe("ExportMenu", () => {
 
     expect(screen.getByRole("menuitem", { name: /Widoczna mapa — GeoJSON/ })).toBeDisabled();
     expect(screen.getByRole("menuitem", { name: /Stan mapy — JSON/ })).toBeDisabled();
+    expect(screen.getByRole("menuitem", { name: /Raport mapy · PDF/ })).toBeDisabled();
+    expect(screen.getByRole("menuitem", { name: /Świeżość źródeł · PDF/ })).toBeEnabled();
     expect(screen.getByRole("menuitem", { name: /Ostrzeżenia — GeoJSON/ })).toBeDisabled();
   });
 
@@ -48,7 +50,7 @@ describe("ExportMenu", () => {
     expect(screen.getByText("Wybierz stację, aby wyeksportować jej dane.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText("Eksport danych"));
-    useAppStore.setState({ selection: { kind: "station", id: "hydro:1" } });
+    act(() => useAppStore.setState({ selection: { kind: "station", id: "hydro:1" } }));
     fireEvent.click(screen.getByLabelText("Eksport danych"));
 
     expect(screen.getByRole("menuitem", { name: "Stacja — CSV" })).toBeInTheDocument();

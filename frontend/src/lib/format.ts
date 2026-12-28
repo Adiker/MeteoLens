@@ -21,6 +21,8 @@ const METRIC_LABELS: Record<string, string> = {
   precipitation_10min: "Opad (10 min)",
   water_level: "Stan wody",
   flow: "Przepływ",
+  ice_phenomenon: "Zjawisko lodowe",
+  vegetation_phenomenon: "Zjawisko zarastania",
   snow_depth: "Pokrywa śnieżna",
 };
 

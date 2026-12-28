@@ -38,6 +38,9 @@ export default defineConfig({
       port: BACKEND_PORT,
       env: {
         METEOLENS_CACHE_DIR: ".e2e-cache",
+        METEOLENS_SYNC_ON_STARTUP: "false",
+        METEOLENS_REFRESH_ENABLED: "false",
+        METEOLENS_PRODUCT_REFRESH_ENABLED: "false",
         METEOLENS_DATABASE_URL: "sqlite:///.e2e-cache/meteolens.sqlite3",
         METEOLENS_FRONTEND_ORIGIN: `http://localhost:${FRONTEND_PORT}`,
       },

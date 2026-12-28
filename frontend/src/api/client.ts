@@ -817,3 +817,31 @@ export function mapStateJsonUrl(params: {
     timeline_frame_index: params.timelineFrameIndex,
   })}`;
 }
+
+export type PdfRequest =
+  | { kind: "station"; station_id: string; from: string; to: string; metric?: string }
+  | { kind: "warning"; warning_id: string }
+  | { kind: "location"; lat: number; lon: number; radius_km: number }
+  | { kind: "freshness" }
+  | {
+      kind: "map";
+      layers: string;
+      bbox: string;
+      max_delay_minutes?: number | null;
+      stale_only?: "true";
+      product_id?: string;
+      frame_time?: string;
+    };
+
+/** Read the bounded attachment through the same cancellation, deadline and
+ * error handling as JSON queries. Don't save a proxy error page as a PDF. */
+export async function fetchPdf({ kind, ...params }: PdfRequest, signal: AbortSignal) {
+  const response = await getResponse(`/api/v1/reports/${kind}.pdf${query(params)}`, signal);
+  const type = response.headers.get("content-type")?.split(";")[0].trim();
+  if (type !== "application/pdf") throw new ApiError(502, "Niepoprawny typ pliku.");
+  const bytes = await response.arrayBuffer();
+  if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") {
+    throw new ApiError(502, "Niepoprawny plik PDF.");
+  }
+  return new Blob([bytes], { type });
+}
