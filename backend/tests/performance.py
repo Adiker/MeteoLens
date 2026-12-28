@@ -49,6 +49,14 @@ BUDGETS = {
     "png_hit": (5, 5, 0),
 }
 
+READS = {
+    "map": "map/layers?layers=hydro_stations",
+    "sources": "sources",
+    "history": "stations/hydro:1/observations?limit=500",
+    "aggregate": "stations/hydro:1/observations?metric=flow&interval=1h&limit=500",
+    "export": "export/map.geojson?layers=hydro_stations",
+}
+
 
 def fingerprint(data):
     # Dynamic timestamps and TTL age are still tested separately.
@@ -59,8 +67,8 @@ def fingerprint(data):
     return hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()
 
 
-async def run(root, check):
-    settings = Settings(
+def benchmark_settings(root: Path) -> Settings:
+    return Settings(
         _env_file=None,
         database_url=f"sqlite:///{root}/bench.db",
         cache_dir=root / "cache",
@@ -70,6 +78,59 @@ async def run(root, check):
         product_refresh_enabled=False,
         log_level="WARNING",
     )
+
+
+def seed_history(settings: Settings):
+    """Load 500 cached stations and 30,000 observations for hydro:1."""
+    stamp = datetime(2026, 1, 1, tzinfo=UTC)
+    source = SourceMetadata(
+        source_key="hydro", url="https://example.test/hydro", retrieved_at=stamp
+    )
+    rows = [
+        dict(
+            id_stacji=str(i),
+            stacja=f"S{i}",
+            lat=50 + i % 30 / 10,
+            lon=16 + i % 70 / 10,
+            stan_wody="234",
+            stan_wody_data_pomiaru="2026-01-01 00:00:00",
+            przeplyw="0.11",
+            temperatura_wody=None,
+        )
+        for i in range(500)
+    ]
+    parsed = parse_source("hydro", rows, source)
+    SourceCache(settings.cache_dir).write_success(
+        source_key="hydro",
+        url=source.url,
+        raw_payload=rows,
+        retrieved_at=stamp,
+        parser_warnings=parsed.warnings,
+        normalized_payload=[r.model_dump(mode="json") for r in parsed.records],
+    )
+    db = get_engine()
+    db.executemany(
+        """INSERT INTO observation_history
+        (station_id,station_name,station_type,source_key,metric,observed_at,
+        retrieved_at,value,raw_field) VALUES ('hydro:1','S1','hydro','hydro',?,?,?,?,?)""",
+        (
+            (
+                metric,
+                (stamp + timedelta(minutes=i)).isoformat(),
+                stamp.isoformat(),
+                i / 10,
+                metric,
+            )
+            for i in range(10000)
+            for metric in ("flow", "water_level", "water_temperature")
+        ),
+    )
+    db.commit()
+    return stamp, rows
+
+
+async def run(root, check):
+    settings = benchmark_settings(root)
     statements = 0
     failures = []
 
@@ -132,60 +193,11 @@ async def run(root, check):
             if startup > 150:
                 failures.append("startup")
             logging.disable(logging.INFO)
-            stamp = datetime(2026, 1, 1, tzinfo=UTC)
-            source = SourceMetadata(
-                source_key="hydro", url="https://example.test/hydro", retrieved_at=stamp
-            )
-            rows = [
-                dict(
-                    id_stacji=str(i),
-                    stacja=f"S{i}",
-                    lat=50 + i % 30 / 10,
-                    lon=16 + i % 70 / 10,
-                    stan_wody="234",
-                    stan_wody_data_pomiaru="2026-01-01 00:00:00",
-                    przeplyw="0.11",
-                    temperatura_wody=None,
-                )
-                for i in range(500)
-            ]
-            parsed = parse_source("hydro", rows, source)
-            SourceCache(settings.cache_dir).write_success(
-                source_key="hydro",
-                url=source.url,
-                raw_payload=rows,
-                retrieved_at=stamp,
-                parser_warnings=parsed.warnings,
-                normalized_payload=[r.model_dump(mode="json") for r in parsed.records],
-            )
-            db = get_engine()
-            db.executemany(
-                """INSERT INTO observation_history
-                (station_id,station_name,station_type,source_key,metric,observed_at,
-                retrieved_at,value,raw_field) VALUES ('hydro:1','S1','hydro','hydro',?,?,?,?,?)""",
-                (
-                    (
-                        metric,
-                        (stamp + timedelta(minutes=i)).isoformat(),
-                        stamp.isoformat(),
-                        i / 10,
-                        metric,
-                    )
-                    for i in range(10000)
-                    for metric in ("flow", "water_level", "water_temperature")
-                ),
-            )
-            db.commit()
+            stamp, rows = seed_history(settings)
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://local/api/v1/"
             ) as client:
-                for name, path in {
-                    "map": "map/layers?layers=hydro_stations",
-                    "sources": "sources",
-                    "history": "stations/hydro:1/observations?limit=500",
-                    "aggregate": "stations/hydro:1/observations?metric=flow&interval=1h&limit=500",
-                    "export": "export/map.geojson?layers=hydro_stations",
-                }.items():
+                for name, path in READS.items():
 
                     async def request(path=path):
                         response = await client.get(path)
