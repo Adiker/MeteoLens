@@ -7,10 +7,13 @@ from contextlib import asynccontextmanager
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.health import router as health_router
+from app.api.reports import router as report_router
 from app.api.v1 import router as v1_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging, log_api_error, reset_request_id, set_request_id
@@ -84,6 +87,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await scheduler.stop()
 
 
+def _bad_report_query() -> JSONResponse:
+    # Do not echo location inputs, unknown fields or invalid UTF-8/NaN.
+    return JSONResponse(
+        status_code=422,
+        headers={"Cache-Control": "no-store"},
+        content={
+            "detail": {"error": {"code": "invalid_report", "message": "Invalid report parameters."}}
+        },
+    )
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
@@ -98,6 +112,7 @@ def create_app() -> FastAPI:
     # metrics and the separately gated admin import do not queue behind reads.
     reads = asyncio.Semaphore(4)
     renders = asyncio.Semaphore(4)
+    reports = asyncio.Semaphore(1)
 
     @app.middleware("http")
     async def request_observability(request: Request, call_next):
@@ -109,6 +124,28 @@ def create_app() -> FastAPI:
         try:
             if request.method == "GET" and request.url.path.startswith("/api/v1/"):
                 gate = renders if "/render/" in request.url.path else reads
+                if request.url.path.startswith("/api/v1/reports/"):
+                    if len(request.scope["query_string"]) > 2048 or len(
+                        request.query_params.multi_items()
+                    ) != len(request.query_params):
+                        response = _bad_report_query()
+                        return response
+                    # No queue. Never tie up the read pool waiting on a PDF.
+                    gate = reports
+                    if gate.locked():
+                        response = JSONResponse(
+                            status_code=503,
+                            headers={"Retry-After": "1", "Cache-Control": "no-store"},
+                            content={
+                                "detail": {
+                                    "error": {
+                                        "code": "report_busy",
+                                        "message": "PDF renderer busy.",
+                                    }
+                                }
+                            },
+                        )
+                        return response
                 try:
                     async with asyncio.timeout(1):
                         await gate.acquire()
@@ -153,6 +190,12 @@ def create_app() -> FastAPI:
                 response.headers["X-Request-ID"] = request_id
             reset_request_id(token)
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_errors(request: Request, exc: RequestValidationError):
+        if request.url.path.startswith("/api/v1/reports/"):
+            return _bad_report_query()
+        return await request_validation_exception_handler(request, exc)
+
     @app.exception_handler(HTTPException)
     async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
         detail = exc.detail
@@ -188,6 +231,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(v1_router)
+    app.include_router(report_router)
     return app
 
 

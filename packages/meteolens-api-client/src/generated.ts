@@ -142,6 +142,36 @@ export const OPENAPI_METADATA = {
     },
     {
       "method": "GET",
+      "path": "/api/v1/reports/freshness.pdf",
+      "operationId": "freshness_report_api_v1_reports_freshness_pdf_get",
+      "summary": "Freshness Report"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/reports/location.pdf",
+      "operationId": "location_report_api_v1_reports_location_pdf_get",
+      "summary": "Location Report"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/reports/map.pdf",
+      "operationId": "map_report_api_v1_reports_map_pdf_get",
+      "summary": "Map Report"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/reports/station.pdf",
+      "operationId": "station_report_api_v1_reports_station_pdf_get",
+      "summary": "Station Report"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/reports/warning.pdf",
+      "operationId": "warning_report_api_v1_reports_warning_pdf_get",
+      "summary": "Warning Report"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/sources",
       "operationId": "list_sources_api_v1_sources_get",
       "summary": "List Sources"
@@ -224,6 +254,7 @@ export const OPENAPI_METADATA = {
     "ArchiveRunFileResponse",
     "ArchiveRunResponse",
     "ArchiveRunsResponse",
+    "Bounds",
     "CacheSourceState",
     "CacheStatus",
     "CompareResponse",
