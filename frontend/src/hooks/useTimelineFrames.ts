@@ -79,7 +79,10 @@ export function useTimelineFrames(): TimelineFrames {
     currentFrame,
     timelineLoading: timelineQuery.isLoading,
     framesLoading: framesQuery.isLoading,
-    framesStale: Boolean(activeLayer?.stale || framesQuery.data?.stale),
+    framesStale: Boolean(
+      activeLayer?.stale || framesQuery.data?.stale || framesQuery.isError ||
+      timelineQuery.isError || framesQuery.isPaused || timelineQuery.isPaused
+    ),
     missingFrames: framesQuery.data?.missing_frames ?? 0,
     retrievedAt: framesQuery.data?.retrieved_at ?? activeLayer?.source_time ?? null,
   };

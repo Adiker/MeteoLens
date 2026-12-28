@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 import time
@@ -93,15 +94,10 @@ def create_app() -> FastAPI:
     )
     app.state.startup_complete = False
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.frontend_origins,
-        # MeteoLens has no browser session/auth cookies. Credentials would make
-        # CORS unnecessarily permissive and are intentionally disabled.
-        allow_credentials=False,
-        allow_methods=["GET"],
-        allow_headers=["*"],
-    )
+    # Keep slow frame downloads separate from interactive queries. Liveness,
+    # metrics and the separately gated admin import do not queue behind reads.
+    reads = asyncio.Semaphore(4)
+    renders = asyncio.Semaphore(4)
 
     @app.middleware("http")
     async def request_observability(request: Request, call_next):
@@ -111,7 +107,37 @@ def create_app() -> FastAPI:
         started = time.perf_counter()
         response = None
         try:
-            response = await call_next(request)
+            if request.method == "GET" and request.url.path.startswith("/api/v1/"):
+                gate = renders if "/render/" in request.url.path else reads
+                try:
+                    async with asyncio.timeout(1):
+                        await gate.acquire()
+                except TimeoutError:
+                    metrics.query_wait.labels(result="busy").observe(time.perf_counter() - started)
+                    response = JSONResponse(
+                        status_code=503,
+                        headers={"Retry-After": "1"},
+                        content={
+                            "detail": {
+                                "error": {
+                                    "code": "query_busy",
+                                    "message": "Read capacity exhausted.",
+                                }
+                            }
+                        },
+                    )
+                else:
+                    try:
+                        metrics.query_wait.labels(result="ok").observe(
+                            time.perf_counter() - started
+                        )
+                        with metrics.active_queries.track_inprogress():
+                            response = await call_next(request)
+                    finally:
+                        gate.release()
+                response.headers.setdefault("Cache-Control", "no-store")
+            else:
+                response = await call_next(request)
             return response
         finally:
             duration = time.perf_counter() - started
@@ -148,6 +174,17 @@ def create_app() -> FastAPI:
             content={"detail": detail},
             headers=exc.headers,
         )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.frontend_origins,
+        # MeteoLens has no browser session/auth cookies. Credentials would make
+        # CORS unnecessarily permissive and are intentionally disabled.
+        allow_credentials=False,
+        allow_methods=["GET"],
+        allow_headers=["*"],
+        expose_headers=["X-MeteoLens-Cache-Status", "Retry-After"],
+    )
 
     app.include_router(health_router)
     app.include_router(v1_router)

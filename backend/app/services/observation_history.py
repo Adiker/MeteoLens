@@ -15,6 +15,10 @@ def persist_station(station: Station) -> int:
     return _repository.persist_station_observations(station)
 
 
+def persist_stations(stations: list[Station]) -> int:
+    return _repository.persist_stations(stations)
+
+
 def prune_history(*, retention_days: int) -> int:
     return _repository.prune_older_than(retention_days=retention_days)
 

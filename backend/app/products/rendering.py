@@ -9,6 +9,8 @@ refused — never silently misplaced — when a file stops matching them.
 
 import json
 import logging
+import mmap
+import os
 import re
 import threading
 import time
@@ -16,6 +18,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 import httpx
@@ -46,8 +49,11 @@ class _RenderGate:
             self._waiting += 1
             metrics.product_render_waiting.set(self._waiting)
             try:
-                while key in self._keys or self._active >= limit:
-                    self._condition.wait()
+                ready = self._condition.wait_for(
+                    lambda: key not in self._keys and self._active < limit, timeout=5
+                )
+                if not ready:
+                    raise RenderError("render_busy", "Render capacity exhausted.", status_code=503)
             finally:
                 self._waiting -= 1
                 metrics.product_render_waiting.set(self._waiting)
@@ -302,15 +308,20 @@ def _render_uncached(
     variable: VariableSpec,
     png_path: Path,
 ) -> RenderResult:
-    data, retrieved_at = _read_or_fetch_binary(
+    path, retrieved_at = _read_or_fetch_binary(
         settings, product_id=product_id, filename=filename, url=url
     )
-    record = grib1.find_record(
-        data,
-        parameter=variable.parameter,
-        level_type=variable.level_type,
-        level=variable.level,
-    )
+    with path.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if not size or size > settings.product_file_max_mb * 1024 * 1024:
+            raise RenderError("invalid_file_size", "Cached GRIB size outside configured bounds.")
+        with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            record = grib1.find_record(
+                data,
+                parameter=variable.parameter,
+                level_type=variable.level_type,
+                level=variable.level,
+            )
     if record is None:
         raise RenderError(
             "variable_missing",
@@ -379,7 +390,7 @@ def _render_uncached(
 
 def _read_or_fetch_binary(
     settings: Settings, *, product_id: str, filename: str, url: str
-) -> tuple[bytes, str]:
+) -> tuple[Path, str]:
     binary_path = _binaries_dir(settings, product_id) / _safe(filename)
     meta_path = binary_path.with_name(binary_path.name + ".meta.json")
     if binary_path.exists():
@@ -395,11 +406,19 @@ def _read_or_fetch_binary(
         metrics.product_downloads.labels(
             product_id=product_id, status="success", cache="hit"
         ).inc()
-        return binary_path.read_bytes(), retrieved_at
+        return binary_path, retrieved_at
 
     started = time.perf_counter()
     try:
-        data, retrieved_at = _download_binary(settings, url=url, filename=filename)
+        binary_path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=binary_path.parent, suffix=".part", delete=False) as tmp:
+            partial = Path(tmp.name)
+            try:
+                retrieved_at = _download_binary(settings, url=url, filename=filename, stream=tmp)
+                tmp.flush()
+                partial.replace(binary_path)
+            finally:
+                partial.unlink(missing_ok=True)
     except RenderError:
         metrics.product_downloads.labels(
             product_id=product_id, status="error", cache="miss"
@@ -414,21 +433,20 @@ def _read_or_fetch_binary(
     metrics.product_download_duration.labels(product_id=product_id, status="success").observe(
         time.perf_counter() - started
     )
-    binary_path.parent.mkdir(parents=True, exist_ok=True)
-    binary_path.write_bytes(data)
     meta_path.write_text(
-        json.dumps({"retrieved_at": retrieved_at, "url": url, "bytes": len(data)}),
+        json.dumps({"retrieved_at": retrieved_at, "url": url, "bytes": binary_path.stat().st_size}),
         encoding="utf-8",
     )
     _enforce_binary_retention(settings, product_id)
-    return data, retrieved_at
+    return binary_path, retrieved_at
 
 
-def _download_binary(settings: Settings, *, url: str, filename: str) -> tuple[bytes, str]:
+def _download_binary(settings: Settings, *, url: str, filename: str, stream: Any) -> str:
     _ensure_allowed_product_download_url(settings, url)
 
     max_bytes = settings.product_file_max_mb * 1024 * 1024
     retrieved_at = datetime.now(UTC).isoformat()
+    deadline = time.monotonic() + settings.product_download_timeout_seconds
     try:
         with httpx.Client(
             timeout=settings.product_download_timeout_seconds,
@@ -449,9 +467,10 @@ def _download_binary(settings: Settings, *, url: str, filename: str) -> tuple[by
                         "download_failed",
                         f"IMGW returned HTTP {response.status_code} for {filename}.",
                     )
-                chunks: list[bytes] = []
                 size = 0
                 for chunk in response.iter_bytes():
+                    if time.monotonic() > deadline:
+                        raise RenderError("download_failed", "GRIB download deadline exceeded.")
                     size += len(chunk)
                     if size > max_bytes:
                         raise RenderError(
@@ -459,12 +478,12 @@ def _download_binary(settings: Settings, *, url: str, filename: str) -> tuple[by
                             f"{filename} exceeds the configured "
                             f"{settings.product_file_max_mb} MB download limit.",
                         )
-                    chunks.append(chunk)
+                    stream.write(chunk)
     except httpx.HTTPError as exc:
         raise RenderError("download_failed", f"Download of {filename} failed: {exc}") from exc
 
-    data = b"".join(chunks)
-    if not data.startswith(grib1.GRIB_MAGIC):
+    stream.seek(0)
+    if stream.read(4) != grib1.GRIB_MAGIC:
         # Missing files come back as HTTP 200 HTML pages, so the magic check
         # is the reliable missing-frame signal.
         raise RenderError(
@@ -473,7 +492,7 @@ def _download_binary(settings: Settings, *, url: str, filename: str) -> tuple[by
             "the frame is missing at the source.",
             status_code=404,
         )
-    return data, retrieved_at
+    return retrieved_at
 
 
 def _grid_spec_from_record(record: grib1.Grib1Record) -> RotatedGridSpec:
@@ -585,7 +604,7 @@ def _evict_files(
     primaries = [
         path
         for path in directory.iterdir()
-        if path.is_file()
+        if path.is_file() and path.suffix != ".part"
         and not any(path.name.endswith(suffix) for suffix in group_suffixes)
         and (primary_suffix is None or path.name.endswith(primary_suffix))
     ]

@@ -4,14 +4,20 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from sqlite3 import Row
+from threading import Lock
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
-from app.db.engine import get_engine, init_db
+from app.db.engine import ensure_db, get_engine
 from app.imgw.parsers.utils import SOURCE_TIMEZONE
 from app.normalization.models import Station
 
 if TYPE_CHECKING:
     from app.imgw.station_mapping import SynopStationMapping
+
+# CPython releases the GIL for every SQLite step. Concurrent large fetchall()
+# calls contend heavily while building Python rows. Serialize just this scan.
+_history_scan = Lock()
 
 Interval = Literal["raw", "10m", "1h", "1d"]
 ObservationOrigin = Literal["live_refresh", "archive_import", "mixed"]
@@ -82,7 +88,7 @@ class ObservationRepository:
         mapping: SynopStationMapping,
     ) -> ArchiveReconciliationSummary:
         """Upgrade pre-mapping archive rows through the reviewed artifact only."""
-        init_db()
+        ensure_db()
         connection = get_engine()
         summary: ArchiveReconciliationSummary = {
             "migrated": 0,
@@ -153,8 +159,16 @@ class ObservationRepository:
         return summary
 
     def persist_station_observations(self, station: Station) -> int:
-        init_db()
+        return self.persist_stations([station])
+
+    def persist_stations(self, stations: list[Station]) -> int:
+        ensure_db()
         connection = get_engine()
+        with connection:
+            return sum(self._persist_station(connection, station) for station in stations)
+
+    @staticmethod
+    def _persist_station(connection: Any, station: Station) -> int:
         inserted = 0
         for observation in station.observations:
             if observation.observed_at is None:
@@ -226,14 +240,13 @@ class ObservationRepository:
             )
             if cursor.rowcount:
                 inserted += 1
-        connection.commit()
         return inserted
 
     def persist_archive_observations(
         self,
         observations: list[ArchiveObservationRow],
     ) -> ArchivePersistSummary:
-        init_db()
+        ensure_db()
         connection = get_engine()
         summary: ArchivePersistSummary = {
             "inserted": 0,
@@ -241,8 +254,9 @@ class ObservationRepository:
             "unchanged": 0,
             "deleted": 0,
         }
-        self._persist_archive_observations(connection, observations, summary)
-        connection.commit()
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self._persist_archive_observations(connection, observations, summary)
         return summary
 
     def sync_archive_observations(
@@ -255,7 +269,7 @@ class ObservationRepository:
         observed_to: datetime,
     ) -> ArchivePersistSummary:
         """Atomically upsert one authoritative archive slice and remove withdrawals."""
-        init_db()
+        ensure_db()
         connection = get_engine()
         summary: ArchivePersistSummary = {
             "inserted": 0,
@@ -315,27 +329,38 @@ class ObservationRepository:
         observations: list[ArchiveObservationRow],
         summary: ArchivePersistSummary,
     ) -> None:
-        for observation in observations:
-            key = (
-                observation["station_id"],
-                observation["metric"],
-                _iso(observation["observed_at"]),
-            )
-            existing = connection.execute(
-                """
-                SELECT value, unit, retrieved_at, missing, raw_field, origin,
-                       import_run_id, import_source_url, source_station_id,
-                       station_mapping_status, station_mapping_version,
-                       station_mapping_source_url, station_mapping_retrieved_at,
-                       archive_kind, quality_status, missing_reason,
-                       temporal_resolution, source_file_sha256,
-                       source_file_last_modified
-                FROM observation_history
-                WHERE station_id = ? AND metric = ? AND observed_at = ?
-                    AND origin = 'archive_import'
-                """,
-                key,
-            ).fetchone()
+        # Both callers hold a write transaction. Probe only the unique keys, in
+        # chunks below SQLite's historical 999-variable limit.
+        for start in range(0, len(observations), 200):
+            batch = observations[start : start + 200]
+            keys = [
+                (row["station_id"], row["metric"], _iso(row["observed_at"]))
+                for row in batch
+            ]
+            placeholders = ",".join(["(?,?,?)"] * len(keys))
+            existing = {
+                tuple(row)
+                for row in connection.execute(
+                    f"""
+                    WITH incoming(station_id,metric,observed_at) AS (VALUES {placeholders})
+                    SELECT station_id, metric, observed_at
+                    FROM incoming JOIN observation_history USING(station_id,metric,observed_at)
+                    WHERE origin = 'archive_import'
+                    """,
+                    [value for key in keys for value in key],
+                )
+            }
+            ObservationRepository._upsert_batch(connection, batch, keys, existing, summary)
+
+    @staticmethod
+    def _upsert_batch(
+        connection: Any,
+        batch: list[ArchiveObservationRow],
+        keys: list[tuple[str, str, str]],
+        existing: set[tuple[str, str, str]],
+        summary: ArchivePersistSummary,
+    ) -> None:
+        for observation, key in zip(batch, keys, strict=True):
             cursor = connection.execute(
                 """
                 INSERT INTO observation_history (
@@ -423,7 +448,8 @@ class ObservationRepository:
                     observation.get("source_file_last_modified"),
                 ),
             )
-            if existing is None:
+            if key not in existing:
+                existing.add(key)
                 summary["inserted"] += 1
             elif cursor.rowcount:
                 summary["updated"] += 1
@@ -453,7 +479,7 @@ class ObservationRepository:
         confirm: bool,
     ) -> int:
         """Count or delete one explicit archive slice; live history is never targeted."""
-        init_db()
+        ensure_db()
         connection = get_engine()
         params = (
             archive_kind,
@@ -498,7 +524,7 @@ class ObservationRepository:
         interval: Interval = "raw",
         limit: int = 500,
     ) -> list[dict[str, Any]]:
-        init_db()
+        ensure_db()
         clauses = ["station_id = ?"]
         params: list[Any] = [station_id]
         if metric is not None:
@@ -514,31 +540,32 @@ class ObservationRepository:
         where = " AND ".join(clauses)
         newest_first = observed_from is None
         order_direction = "DESC" if newest_first else "ASC"
+        tie_order = "DESC" if metric is not None and newest_first else "ASC"
         connection = get_engine()
-        rows = connection.execute(
-            f"""
-            SELECT station_id, station_name, source_key, station_type,
-                   metric, value, unit, observed_at, retrieved_at,
-                   missing, raw_field, origin, import_run_id, import_source_url,
-                   source_station_id, station_mapping_status,
-                   station_mapping_version, station_mapping_source_url,
-                   station_mapping_retrieved_at, archive_kind, quality_status,
-                   missing_reason, temporal_resolution, source_file_sha256,
-                   source_file_last_modified
-            FROM observation_history
-            WHERE {where}
-            ORDER BY observed_at {order_direction}
-            LIMIT ?
-            """,
-            (*params, limit * 10 if interval != "raw" else limit),
-        ).fetchall()
+        with _history_scan:
+            rows = connection.execute(
+                f"""
+                SELECT station_id, station_name, source_key, station_type,
+                       metric, value, unit, observed_at, retrieved_at,
+                       missing, raw_field, origin, import_run_id, import_source_url,
+                       source_station_id, station_mapping_status,
+                       station_mapping_version, station_mapping_source_url,
+                       station_mapping_retrieved_at, archive_kind, quality_status,
+                       missing_reason, temporal_resolution, source_file_sha256,
+                       source_file_last_modified
+                FROM observation_history
+                WHERE {where}
+                ORDER BY observed_at {order_direction}, metric, id {tie_order}
+                LIMIT ?
+                """,
+                (*params, limit * 10 if interval != "raw" else limit),
+            ).fetchall()
 
-        records = [_row_to_observation(row) for row in rows]
         if newest_first:
-            records.reverse()
+            rows.reverse()
         if interval == "raw":
-            return records[-limit:]
-        return _aggregate_observations(records, interval=interval, limit=limit)
+            return [_row_to_observation(row) for row in rows]
+        return _aggregate_observations(rows, interval=interval, limit=limit)
 
     def compare_stations(
         self,
@@ -572,7 +599,7 @@ class ObservationRepository:
         observed_to: datetime | None = None,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
-        init_db()
+        ensure_db()
         metric_keys = RANKING_METRICS.get(metric, (metric,))
         placeholders = ", ".join("?" for _ in metric_keys)
         clauses = [f"metric IN ({placeholders})", "missing = 0", "value IS NOT NULL"]
@@ -637,7 +664,7 @@ class ObservationRepository:
         observed_from: datetime | None = None,
         observed_to: datetime | None = None,
     ) -> dict[str, Any]:
-        init_db()
+        ensure_db()
         clauses = ["station_id = ?"]
         params: list[Any] = [station_id]
         if metric is not None:
@@ -669,7 +696,7 @@ class ObservationRepository:
         return {"series_origin": series_origin, "origin_counts": counts}
 
     def station_history_summary(self, station_id: str) -> dict[str, Any] | None:
-        init_db()
+        ensure_db()
         row = get_engine().execute(
             """
             SELECT station_id, station_name, source_key, station_type,
@@ -748,12 +775,12 @@ def _bucket_key(observed_at: datetime, interval: Interval) -> str:
 
 
 def _aggregate_observations(
-    records: list[dict[str, Any]],
+    records: list[Row],
     *,
     interval: Interval,
     limit: int,
 ) -> list[dict[str, Any]]:
-    buckets: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    buckets: dict[tuple[str, str], list[Row]] = defaultdict(list)
     for record in records:
         observed_at = _parse_iso(record["observed_at"])
         buckets[(_bucket_key(observed_at, interval), record["metric"])].append(record)
@@ -764,8 +791,8 @@ def _aggregate_observations(
         values = [point["value"] for point in points if point["value"] is not None]
         if not values:
             continue
-        latest = points[-1]
-        origins = {point.get("origin") for point in points}
+        latest = _row_to_observation(points[-1])
+        origins = {point["origin"] for point in points}
         origin = "mixed" if len(origins) > 1 else latest.get("origin", "live_refresh")
         aggregated.append(
             {

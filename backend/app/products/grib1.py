@@ -8,6 +8,7 @@ scope raises Grib1Error instead of guessing.
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from mmap import mmap
 
 import numpy as np
 
@@ -78,7 +79,7 @@ class Grib1Record:
         return _decode_values(self)
 
 
-def iter_records(data: bytes):
+def iter_records(data: bytes | mmap):
     """Yield Grib1Record headers from a byte buffer without decoding data."""
     pos = 0
     while True:
@@ -105,7 +106,7 @@ def iter_records(data: bytes):
 
 
 def find_record(
-    data: bytes,
+    data: bytes | mmap,
     *,
     parameter: int,
     level_type: int,
@@ -126,6 +127,8 @@ def _parse_message(message: bytes, *, offset: int) -> Grib1Record:
     pds = _section(message, pos, "PDS")
     pos += len(pds)
 
+    if len(pds) < 28:
+        raise Grib1Error("GRIB1 PDS is truncated.")
     flags = pds[7]
     parameter = pds[8]
     level_type = pds[9]
@@ -165,16 +168,16 @@ def _decode_values(record: Grib1Record) -> np.ndarray:
         gds = _section(message, pos, "GDS")
         pos += len(gds)
 
+    grid = record.grid
+    if grid is None:
+        raise Grib1Error("Records without a GDS are not supported.")
     bitmap: np.ndarray | None = None
     if flags & _FLAG_BMS_PRESENT:
         bms = _section(message, pos, "BMS")
         pos += len(bms)
-        bitmap = _parse_bms(bms)
+        bitmap = _parse_bms(bms, expected=grid.ni * grid.nj)
 
     bds = _section(message, pos, "BDS")
-    grid = record.grid
-    if grid is None:
-        raise Grib1Error("Records without a GDS are not supported.")
 
     values = _parse_bds(bds, record.decimal_scale, expected=grid.ni * grid.nj, bitmap=bitmap)
     array = values.reshape(grid.nj, grid.ni)
@@ -186,6 +189,8 @@ def _decode_values(record: Grib1Record) -> np.ndarray:
 
 
 def _parse_gds(gds: bytes) -> Grib1Grid:
+    if len(gds) < 28:
+        raise Grib1Error("GRIB1 GDS is truncated.")
     representation_type = gds[5]
     if representation_type not in (GRID_TYPE_LATLON, GRID_TYPE_ROTATED_LATLON):
         raise Grib1Error(
@@ -228,15 +233,17 @@ def _parse_gds(gds: bytes) -> Grib1Grid:
     )
 
 
-def _parse_bms(bms: bytes) -> np.ndarray:
+def _parse_bms(bms: bytes, *, expected: int) -> np.ndarray:
+    if len(bms) < 6:
+        raise Grib1Error("GRIB1 BMS is truncated.")
     unused_bits = bms[3]
     table_reference = int.from_bytes(bms[4:6], "big")
     if table_reference != 0:
         raise Grib1Error("Predefined GRIB1 bitmaps are not supported.")
-    bits = np.unpackbits(np.frombuffer(bms[6:], dtype=np.uint8))
-    if unused_bits:
-        bits = bits[: len(bits) - unused_bits]
-    return bits.astype(bool)
+    if (len(bms) - 6) * 8 - unused_bits < expected:
+        raise Grib1Error("GRIB1 bitmap is shorter than the grid.")
+    raw = np.frombuffer(bms, dtype=np.uint8, offset=6)
+    return np.unpackbits(raw, count=expected).astype(bool)
 
 
 def _parse_bds(
@@ -246,6 +253,8 @@ def _parse_bds(
     expected: int,
     bitmap: np.ndarray | None,
 ) -> np.ndarray:
+    if len(bds) < 11:
+        raise Grib1Error("GRIB1 BDS is truncated.")
     flags = bds[3] >> 4
     if flags & 0b1100:
         raise Grib1Error("Only grid-point simple packing is supported.")
@@ -254,33 +263,37 @@ def _parse_bds(
     reference_value = _ibm32(bds[6:10])
     bits_per_value = bds[10]
 
+    count = expected if bitmap is None else int(bitmap[:expected].sum())
+    raw = memoryview(bds)[11:]
+    if len(raw) * 8 - unused_bits < count * bits_per_value:
+        raise Grib1Error("GRIB1 packed data is shorter than the declared grid.")
     if bits_per_value == 0:
-        packed = np.zeros(expected if bitmap is None else int(bitmap.sum()))
+        packed = np.zeros(count)
+    elif bits_per_value in (8, 16, 32):
+        # Byte-aligned GRIB values are unsigned, most significant byte first.
+        dtype = f">u{bits_per_value // 8}"
+        packed = np.frombuffer(raw, dtype=dtype, count=count).astype(np.float64)
     else:
-        bits = np.unpackbits(np.frombuffer(bds[11:], dtype=np.uint8))
-        if unused_bits:
-            bits = bits[: len(bits) - unused_bits]
-        count = len(bits) // bits_per_value
-        bits = bits[: count * bits_per_value].reshape(count, bits_per_value)
+        # Keep temporary matrices bounded even for wide packed values. Every
+        # block starts at a byte boundary (4096 is a multiple of eight).
+        packed = np.empty(count)
         weights = 2 ** np.arange(bits_per_value - 1, -1, -1, dtype=np.float64)
-        packed = bits.astype(np.float64) @ weights
+        for start in range(0, count, 4096):
+            length = min(count - start, 4096)
+            offset = start * bits_per_value // 8
+            bits = np.unpackbits(
+                np.frombuffer(raw, dtype=np.uint8, offset=offset), count=length * bits_per_value
+            )
+            packed[start : start + length] = np.einsum(
+                "ij,j->i", bits.reshape(length, bits_per_value), weights
+            )
 
     values = (reference_value + packed * (2.0**binary_scale)) / (10.0**decimal_scale)
 
     if bitmap is None:
-        if len(values) < expected:
-            raise Grib1Error(
-                f"GRIB1 record holds {len(values)} values, expected {expected}."
-            )
-        return values[:expected]
-
-    if len(bitmap) < expected:
-        raise Grib1Error("GRIB1 bitmap is shorter than the grid.")
-    present = bitmap[:expected]
-    if int(present.sum()) > len(values):
-        raise Grib1Error("GRIB1 bitmap marks more points than packed values.")
+        return values
     full = np.full(expected, np.nan)
-    full[present] = values[: int(present.sum())]
+    full[bitmap[:expected]] = values
     return full
 
 

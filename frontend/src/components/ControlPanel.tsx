@@ -26,7 +26,7 @@ import { LAYERS, STATION_LAYERS, WARNING_LAYERS, type WarningType } from "../lib
 import { cn } from "../lib/utils";
 import { activeLayerKeys, useAppStore } from "../store/appStore";
 import { LocationSummary } from "./LocationSummary";
-import { Spinner, StateNotice } from "./primitives";
+import { CacheBadges, Spinner, StateNotice } from "./primitives";
 
 const CACHE_DOT: Record<string, string> = {
   fresh: "bg-meteo",
@@ -202,12 +202,14 @@ function ActiveWarningsList() {
 
   const warnings = warningsQuery.data?.warnings ?? [];
   const empty = warningsQuery.data?.empty_state;
+  const issues = (warningsQuery.data?.cache ?? []).filter(({ status }) => status.status !== "fresh");
 
   return (
     <section>
       <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase text-muted-foreground">
         <AlertTriangle aria-hidden className="size-3.5" /> Aktywne ostrzeżenia ({warnings.length})
       </h3>
+      <CacheBadges cache={issues} />
       {warningsQuery.isLoading && <Spinner label="Ładowanie ostrzeżeń..." />}
       {warningsQuery.isError && (
         <StateNotice tone="error" title="Nie udało się pobrać ostrzeżeń.">
@@ -215,7 +217,7 @@ function ActiveWarningsList() {
         </StateNotice>
       )}
       {!warningsQuery.isLoading && !warningsQuery.isError && warnings.length === 0 && (
-        <StateNotice tone="info" title="Brak aktywnych ostrzeżeń">
+        <StateNotice tone="info" title={issues.length ? "Niepełne dane o ostrzeżeniach" : "Brak aktywnych ostrzeżeń"}>
           {empty?.message}
         </StateNotice>
       )}
@@ -502,8 +504,7 @@ export function ControlPanel() {
   const open = useAppStore((state) => state.controlPanelOpen);
   const setOpen = useAppStore((state) => state.setControlPanelOpen);
   const activeLayers = useAppStore((state) => state.activeLayers);
-  const activeStationKeys = STATION_LAYERS.filter((l) => activeLayers[l.key]).map((l) => l.key);
-  const mapQuery = useMapLayersQuery(activeStationKeys);
+  const mapQuery = useMapLayersQuery(activeLayerKeys(activeLayers));
   const emptyState = mapQuery.data?.empty_state;
   const noActiveLayers = activeLayerKeys(activeLayers).length === 0;
   const warningPanelView = useAppStore((state) => state.warningPanelView);

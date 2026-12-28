@@ -523,8 +523,10 @@ export class ApiError extends Error {
   }
 }
 
-async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`);
+async function getResponse(path: string, cancel?: AbortSignal): Promise<Response> {
+  const timeout = AbortSignal.timeout(15_000);
+  const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
+  const response = await fetch(`${API_BASE_URL}${path}`, { signal });
   if (!response.ok) {
     let code: string | undefined;
     let message = `Żądanie API nie powiodło się (${response.status}).`;
@@ -540,7 +542,20 @@ async function getJson<T>(path: string): Promise<T> {
     }
     throw new ApiError(response.status, message, code);
   }
+  return response;
+}
+
+async function getJson<T>(path: string, cancel?: AbortSignal): Promise<T> {
+  const response = await getResponse(path, cancel);
   return (await response.json()) as T;
+}
+
+async function getDetail<T>(path: string) {
+  const response = await getResponse(path);
+  return {
+    ...((await response.json()) as T),
+    snapshotStatus: response.headers?.get("X-MeteoLens-Cache-Status"),
+  };
 }
 
 function query(params: Record<string, string | number | undefined | null>): string {
@@ -562,20 +577,20 @@ export function fetchSources() {
   return getJson<SourcesResponse>("/api/v1/sources");
 }
 
-export function fetchMapLayers(layers: LayerKey[]) {
-  return getJson<MapLayersResponse>(`/api/v1/map/layers${query({ layers: layers.join(",") })}`);
+export function fetchMapLayers(layers: LayerKey[], signal?: AbortSignal) {
+  return getJson<MapLayersResponse>(`/api/v1/map/layers${query({ layers: layers.join(",") })}`, signal);
 }
 
 export function fetchGeometryDatasets() {
   return getJson<GeometryDatasetsResponse>("/api/v1/geometry/datasets");
 }
 
-export function fetchStations(params: { type?: StationType; q?: string; limit?: number } = {}) {
-  return getJson<StationsResponse>(`/api/v1/stations${query(params)}`);
+export function fetchStations(params: { type?: StationType; q?: string; limit?: number } = {}, signal?: AbortSignal) {
+  return getJson<StationsResponse>(`/api/v1/stations${query(params)}`, signal);
 }
 
 export function fetchStation(id: string) {
-  return getJson<StationResponse>(`/api/v1/stations/${encodeURIComponent(id)}`);
+  return getDetail<StationResponse>(`/api/v1/stations/${encodeURIComponent(id)}`);
 }
 
 export function fetchObservations(
@@ -587,9 +602,10 @@ export function fetchObservations(
     interval?: "raw" | "10m" | "1h" | "1d";
     limit?: number;
   } = {},
+  signal?: AbortSignal,
 ) {
   return getJson<ObservationResponse>(
-    `/api/v1/stations/${encodeURIComponent(id)}/observations${query(params)}`,
+    `/api/v1/stations/${encodeURIComponent(id)}/observations${query(params)}`, signal,
   );
 }
 
@@ -627,7 +643,7 @@ export function fetchWarnings(
 }
 
 export function fetchWarning(id: string) {
-  return getJson<WarningResponse>(`/api/v1/warnings/${encodeURIComponent(id)}`);
+  return getDetail<WarningResponse>(`/api/v1/warnings/${encodeURIComponent(id)}`);
 }
 
 export interface WarningEventParams {

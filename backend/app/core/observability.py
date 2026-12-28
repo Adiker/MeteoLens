@@ -24,6 +24,17 @@ class MeteoLensMetrics:
             "HTTP request duration.",
             ("method", "route"),
         )
+        self.snapshot_reads = Counter(
+            "meteolens_snapshot_reads_total",
+            "Source snapshot reuse, reloads and size bypasses.",
+            ("result",),
+        )
+        self.query_wait = Histogram(
+            "meteolens_query_wait_seconds",
+            "Time waiting for admission to API reads.",
+            ("result",),
+        )
+        self.active_queries = Gauge("meteolens_active_queries", "Admitted API reads.")
         self.source_refreshes = Counter(
             "meteolens_source_refresh_total",
             "IMGW source refresh outcomes.",

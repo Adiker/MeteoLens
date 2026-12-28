@@ -1,5 +1,5 @@
 import { BarChart3, Download, ExternalLink, ListTree, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 
 import {
   ApiError,
@@ -27,8 +27,21 @@ import {
 } from "../lib/format";
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/appStore";
-import { StationChart } from "./StationChart";
 import { Field, Spinner, StateNotice } from "./primitives";
+
+const StationChart = lazy(async () => ({
+  default: (await import("./StationChart")).StationChart,
+}));
+
+function FreshnessNotice({ source, status }: { source: SourceMetadata; status?: string | null }) {
+  if (status === "fresh") return null;
+  return (
+    <p role="status" className="text-sm font-semibold text-amber-700 dark:text-amber-300">
+      {status === "stale" ? "Dane nieaktualne" : "Aktualność niepotwierdzona"}
+      {" · "}{source.source_key} · pobrano {formatTimestamp(source.retrieved_at)}
+    </p>
+  );
+}
 
 function apiErrorNotice(error: unknown): ReactNode {
   if (error instanceof ApiError) {
@@ -166,6 +179,10 @@ function StationDetails({ id, expert }: { id: string; expert: boolean }) {
         <Field label="Opóźnienie">{formatDelay(data_delay_seconds)}</Field>
       </dl>
 
+      <FreshnessNotice
+        source={station.source}
+        status={stationQuery.isPaused ? null : stationQuery.data.snapshotStatus}
+      />
       <MissingFields fields={station.missing_fields} />
 
       {observationsQuery.data?.series_kind === "history" && (
@@ -225,10 +242,13 @@ function StationDetails({ id, expert }: { id: string; expert: boolean }) {
               </select>
             </label>
           )}
-          <StationChart
-            observations={chartObservations}
-            seriesKind={observationsQuery.data?.series_kind ?? "snapshot"}
-          />
+          {observationsQuery.isError && apiErrorNotice(observationsQuery.error)}
+          <Suspense fallback={<Spinner label="Ładowanie wykresu..." />}>
+            <StationChart
+              observations={chartObservations}
+              seriesKind={observationsQuery.data?.series_kind ?? "snapshot"}
+            />
+          </Suspense>
           {expert && archiveMetadata && (
             <dl className="grid grid-cols-[110px_1fr] gap-x-2 gap-y-1 break-all text-[11px] text-muted-foreground">
               <dt>Rodzaj archiwum</dt>
@@ -389,6 +409,10 @@ function WarningDetails({ id, expert }: { id: string; expert: boolean }) {
         resolvedAreas={warning.resolved_areas}
       />
 
+      <FreshnessNotice
+        source={warning.source}
+        status={warningQuery.isPaused ? null : warningQuery.data.snapshotStatus}
+      />
       <MissingFields fields={warning.missing_fields} />
       {!warning.history_available && (
         <p className="text-xs text-muted-foreground">

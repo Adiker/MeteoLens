@@ -21,7 +21,7 @@ import httpx
 
 from app.core.config import Settings
 from app.core.observability import metrics
-from app.db.engine import get_engine, init_db
+from app.db.engine import ensure_db, get_engine
 from app.db.repository import ArchiveObservationRow, ObservationRepository, _iso
 from app.imgw.station_mapping import SynopStationMapping
 from app.normalization.models import ATTRIBUTION, PROCESSED_NOTICE
@@ -473,7 +473,7 @@ class SynopDailyArchiveBackfiller:
         parser_warnings: list[str],
         errors: list[str],
     ) -> None:
-        init_db()
+        ensure_db()
         connection = get_engine()
         connection.execute(
             """
@@ -983,7 +983,7 @@ def _write_archive_run(
     parser_warnings: list[str],
     errors: list[str],
 ) -> None:
-    init_db()
+    ensure_db()
     connection = get_engine()
     connection.execute(
         """
@@ -1055,7 +1055,7 @@ def _write_archive_run_file(
     parser_warnings: list[str] | None = None,
     errors: list[str] | None = None,
 ) -> None:
-    init_db()
+    ensure_db()
     connection = get_engine()
     connection.execute(
         """
@@ -1113,7 +1113,7 @@ def list_archive_runs(
     status: str | None = None,
     limit: int = 20,
 ) -> list[dict[str, Any]]:
-    init_db()
+    ensure_db()
     clauses: list[str] = []
     params: list[Any] = []
     for column, value in (
@@ -1139,7 +1139,7 @@ def list_archive_runs(
 
 
 def get_archive_run(run_id: str) -> dict[str, Any] | None:
-    init_db()
+    ensure_db()
     connection = get_engine()
     row = connection.execute(
         "SELECT * FROM archive_import_runs WHERE id = ?",
@@ -1179,7 +1179,7 @@ def _archive_run_file_payload(row: Any) -> dict[str, Any]:
 
 def mark_interrupted_archive_runs() -> int:
     """Close runs left as running after a process or host restart."""
-    init_db()
+    ensure_db()
     finished_at = datetime.now(UTC).isoformat()
     connection = get_engine()
     connection.execute(

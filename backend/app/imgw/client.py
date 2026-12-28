@@ -1,4 +1,4 @@
-from asyncio import sleep
+from asyncio import Semaphore, sleep, timeout
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import perf_counter
@@ -43,6 +43,7 @@ class ImgwClient:
         self.max_retries = max(0, max_retries)
         self.retry_delay_seconds = retry_delay_seconds
         self.transport = transport
+        self._requests = Semaphore(3)
 
     async def fetch_json(self, source: SourceDefinition) -> ImgwFetch:
         url = source.url(self.base_url)
@@ -86,12 +87,16 @@ class ImgwClient:
         attempts = self.max_retries + 1
         for attempt in range(attempts):
             try:
-                response = await client.get(url)
+                async with self._requests, timeout(self.timeout_seconds):
+                    response = await client.get(url)
                 response.raise_for_status()
                 return response
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code < 500 or attempt == self.max_retries:
                     raise ImgwClientError(str(exc), source_key=source.key) from exc
+            except TimeoutError as exc:
+                if attempt == self.max_retries:
+                    raise ImgwClientError("IMGW request timed out", source_key=source.key) from exc
             except httpx.TransportError as exc:
                 if attempt == self.max_retries:
                     raise ImgwClientError(str(exc), source_key=source.key) from exc

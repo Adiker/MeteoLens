@@ -118,6 +118,39 @@ Public refresh endpoints are not exposed. Cache refresh remains an internal
 backend concern so public API consumers cannot mutate cache state; deployments
 can enable startup refresh with `METEOLENS_SYNC_ON_STARTUP=true`.
 
+## Stage 25 read limits and freshness
+
+Existing JSON models, CSV columns, query defaults and media types remain
+compatible. For GET requests under `/api/v1/`, responses default to
+`Cache-Control: no-store`. Successful time-specific PNGs retain their own
+one-hour cache policy. The frontend proxy can gzip JSON, GeoJSON and CSV.
+
+- On station or warning detail and station exports,
+  `X-MeteoLens-Cache-Status` reports the snapshot state. On observations
+  it describes the live station context only. Archive-only stations can
+  lack this header. Always read the actual timestamps and series origin.
+- Collection `cache` entries describe the returned generation. A failed
+  refresh with a usable last success is `stale`, with the error and original
+  timestamp. Sources without a usable snapshot can be `empty`, `error` or
+  `invalid`. Unavailable sources do not imply zero observations or no warnings.
+  A damaged source can be omitted from a partial collection with its status
+  retained. A damaged requested detail or an unreadable collection with no
+  remaining records returns `503 cache_invalid`.
+- At saturation the existing `detail.error` envelope can report
+  `503 query_busy` with `Retry-After: 1` or `503 render_busy` after waiting
+  for a renderer. Retry with backoff and avoid parallel retries of one frame.
+- Request only needed layers and use `bbox`. Repeated layer and comparison
+  IDs are evaluated once. Station lists cap at 1,000. History and its exports
+  cap at 5,000 points, with at most ten times that many input rows for
+  aggregation. Origin summaries cover the filtered range. Specify a metric
+  and small time windows for dense series. Comparison limits apply per ID,
+  so split large station sets client-side.
+- Use `next_cursor` for warning events (200 per page, 5,000 per export)
+  and `offset` plus `limit` for product frames (500 per page). Station history
+  uses inclusive time bounds. Overlap adjacent windows and deduplicate by
+  station, metric, observation time and origin. Multiple metrics and origins
+  can share a timestamp.
+
 ## Map Layers
 
 `GET /api/v1/map/layers`

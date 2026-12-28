@@ -202,6 +202,25 @@ Configure public-instance fetch discipline through:
 Keep refresh intervals conservative. MeteoLens must not hammer IMGW-PIB public
 endpoints.
 
+### Single-deployment performance budget
+
+Use one backend process with the Compose defaults of 2 CPU and 2 GiB and
+one frontend with 0.5 CPU and 256 MiB. The [Stage 25 report](docs/release/STAGE_25_PERFORMANCE.md)
+covers four simultaneous local reads, 500 stations, a 30,000-row station
+history, single-file imports and one 700 px render at a time. Rerun the
+probes on the target hardware before increasing concurrency. The synthetic
+backend suite has a 512 MiB peak RSS guard. Leave space for real geometry,
+concurrent responses, memory-mapped product pages and archive expansion.
+Allow disk room for one additional partial download per active renderer.
+Building the new history index on first start can take longer on large databases.
+
+The synchronous HTTP contract lets existing clients receive completed exports,
+renders and import summaries. Keep the existing single admin import gate and
+default single renderer. A separate Compose worker would require durable job
+IDs, cancellation, ownership and recovery semantics. Revisit it if queue
+timeouts persist under normal load. Adding API processes would duplicate the
+scheduler, caches and gates.
+
 ### Observability
 
 Production logging writes structured single-line records for:
@@ -290,7 +309,7 @@ product layer is deployed, Stage 10 must document:
 - missing-frame and stale-frame behavior,
 - legal/source review outcome for each product family.
 
-## Observability
+## Performance monitoring
 
 Minimum logs:
 
@@ -301,13 +320,10 @@ Minimum logs:
 - API error responses,
 - export generation.
 
-Later:
-
-- Prometheus metrics,
-- structured JSON logs,
-- source freshness dashboard,
-- alerting for repeated source failures.
-
-Stage 7 should define the minimum production log fields for source key, URL,
-status, retrieval timestamp, parser version, parser errors, cache freshness, API
-error code, and request ID where available.
+Inspect private Prometheus metrics for snapshot hits, misses and size bypasses
+(`meteolens_snapshot_reads_total`), active handlers (`meteolens_active_queries`)
+and wait times (`meteolens_query_wait_seconds`). The rules alert on three or
+more admission timeouts in five minutes and sustained five-minute p95 above
+500 ms for map, map export or station history over ten minutes. Check CPU,
+RSS, source age, render waiting and import activity before raising limits.
+The HTTP histogram measures response creation and excludes download time.

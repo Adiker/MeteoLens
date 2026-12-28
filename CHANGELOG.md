@@ -4,6 +4,11 @@ All notable changes to MeteoLens will be documented in this file.
 
 ## Unreleased
 
+- Stage 25 adds offline load tests, measured budgets, read and render admission
+  limits, bounded snapshot and projection caches, per-source degradation and
+  explicit stale-data notices. It reduces SQLite, GRIB, map and chart work
+  while preserving the public JSON schema and meteorological metadata.
+
 - Added Stage 24 prospective meteorological and hydrological warning history:
   atomic SQLite snapshots, exact/ambiguous identity handling, deduplicated
   versions, explicit change events and duplicate conflicts, two-complete-

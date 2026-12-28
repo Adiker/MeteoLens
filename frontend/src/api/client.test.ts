@@ -18,6 +18,17 @@ function mockResponse(status: number, body: unknown) {
 describe("client error parsing", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("exposes the freshness of the selected snapshot and sets a fetch deadline", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true, headers: new Headers({ "X-MeteoLens-Cache-Status": "stale" }),
+      json: async () => ({ station: { id: "hydro:1" } }),
+    })));
+    expect((await fetchStation("hydro:1")).snapshotStatus).toBe("stale");
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining("hydro%3A1"), expect.objectContaining({ signal: expect.anything() }),
+    );
+  });
+
   it("reads code/message from FastAPI detail.error", async () => {
     mockResponse(503, { detail: { error: { code: "cache_empty", message: "Brak cache" } } });
     await expect(fetchStation("synop:1")).rejects.toMatchObject({

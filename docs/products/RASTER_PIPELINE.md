@@ -80,10 +80,20 @@ their primary file.
   files, so the `GRIB` magic check is the missing-frame signal (`frame_missing`,
   404). Redirects mean the product path is not publicly downloadable
   (`download_blocked`).
-- **Concurrency:** downloads and renders are serialized by a process-wide lock
-  so parallel requests cannot multiply IMGW load; the first render of a frame
-  downloads ~160 MB and takes seconds to tens of seconds, subsequent requests
-  are cache hits.
+- **Stage 25 concurrency.** A process gate coalesces identical frames.
+  One render is allowed by default. A five-second wait returns `503 render_busy`.
+  The existing configured download timeout applies to HTTPX I/O and is checked
+  again between chunks. An interrupted download removes its temporary file.
+- **Memory.** Download to a sibling temporary file and publish by atomic
+  rename after size and GRIB magic checks. Check the cached file size before
+  a read-only mmap scan. The decoder copies individual messages. For 8, 16
+  and 32 bits it reads unsigned big-endian values directly. Other widths use
+  blocks of 4,096 values. Validate the reviewed grid before decoding.
+- **Projection.** Compute nearest-neighbour indices in 128-row strips.
+  Cache one read-only int32 index grid keyed by the full grid spec and output
+  width. Every frame supplies its own values. Out-of-footprint pixels stay
+  transparent. The [offline report](../release/STAGE_25_PERFORMANCE.md)
+  distinguishes PNG hits from decoding and rendering a locally seeded GRIB.
 
 ## API Surface
 

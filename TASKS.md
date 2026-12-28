@@ -896,54 +896,57 @@ Acceptance criteria:
 
 Goal: document and verify the supported scale of a single MeteoLens deployment.
 
+[Offline measurements, workload and regression limits](docs/release/STAGE_25_PERFORMANCE.md)
+
 Implementation tasks:
 
-- [ ] Run frontend bundle analysis.
-- [ ] Lazy-load or code-split MapLibre, ECharts, expert tools, and heavy panels
+- [x] Run frontend bundle analysis.
+- [x] Lazy-load or code-split MapLibre, ECharts, expert tools, and heavy panels
   where measurements justify it.
-- [ ] Optimize GeoJSON payload size and rendering behavior.
-- [ ] Review API pagination and bounded query behavior.
-- [ ] Add or tune cache headers and compression.
-- [ ] Review SQLite queries and indexes.
-- [ ] Ensure memory-safe GRIB download and decode behavior.
-- [ ] Avoid unnecessary full-file copies in memory where practical.
-- [ ] Move long-running render/import operations out of synchronous request
-  paths where appropriate.
-- [ ] Evaluate worker or job-queue options that fit the Docker Compose
+- [x] Optimize GeoJSON payload size and rendering behavior.
+- [x] Review API pagination and bounded query behavior.
+- [x] Add or tune cache headers and compression.
+- [x] Review SQLite queries and indexes.
+- [x] Ensure memory-safe GRIB download and decode behavior.
+- [x] Avoid unnecessary full-file copies in memory where practical.
+- [x] Offload refresh persistence, isolate render admission and keep bounded
+  render/import handlers in the FastAPI worker pool with synchronous HTTP
+  results for compatibility.
+- [x] Evaluate worker or job-queue options that fit the Docker Compose
   deployment.
-- [ ] Measure startup time and cache-warmup behavior.
-- [ ] Define resource budgets.
-- [ ] Document supported deployment size and regression thresholds.
+- [x] Measure startup time and cache-warmup behavior.
+- [x] Define resource budgets.
+- [x] Document supported deployment size and regression thresholds.
 
 Documentation tasks:
 
-- [ ] Update `ARCHITECTURE.md` with selected performance boundaries.
-- [ ] Update `DEPLOYMENT.md` with resource budgets and supported scale.
-- [ ] Update `API_CONTRACT.md` with pagination and bounded-query guidance.
-- [ ] Update `docs/products/RASTER_PIPELINE.md` if render behavior changes.
-- [ ] Update `TASKS.md` only as work is completed.
+- [x] Update `ARCHITECTURE.md` with selected performance boundaries.
+- [x] Update `DEPLOYMENT.md` with resource budgets and supported scale.
+- [x] Update `API_CONTRACT.md` with pagination and bounded-query guidance.
+- [x] Update `docs/products/RASTER_PIPELINE.md` if render behavior changes.
+- [x] Update `TASKS.md` only as work is completed.
 
 Test tasks:
 
-- [ ] Add load tests for map layers.
-- [ ] Add load tests for exports.
-- [ ] Add load tests for history queries.
-- [ ] Add load tests for archive imports.
-- [ ] Add load tests for product renders.
-- [ ] Add regression thresholds with measurable limits, not vague
+- [x] Add load tests for map layers.
+- [x] Add load tests for exports.
+- [x] Add load tests for history queries.
+- [x] Add load tests for archive imports.
+- [x] Add load tests for product renders.
+- [x] Add regression thresholds with measurable limits, not vague
   "performance improved" statements.
 
 Non-goals and blocked items:
 
-- [ ] Do not introduce Kubernetes-only dependencies for the reference scale.
-- [ ] Do not optimize by hiding data-quality metadata or attribution.
+- Do not introduce Kubernetes-only dependencies for the reference scale.
+- Do not optimize by hiding data-quality metadata or attribution.
 
 Acceptance criteria:
 
-- [ ] Supported single-deployment scale is documented with measured limits.
-- [ ] Expensive routes have measurable budgets and regression thresholds.
-- [ ] Bundle, GeoJSON, database, render, and import bottlenecks are measured.
-- [ ] Performance changes preserve attribution, missing-value metadata, and
+- [x] Supported single-deployment scale is documented with measured limits.
+- [x] Expensive routes have measurable budgets and regression thresholds.
+- [x] Bundle, GeoJSON, database, render, and import bottlenecks are measured.
+- [x] Performance changes preserve attribution, missing-value metadata, and
   known-limitations visibility.
 
 ## Stage 26 - PDF Reports And Shareable Weather Briefings

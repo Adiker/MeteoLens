@@ -10,7 +10,7 @@ const chartMocks = vi.hoisted(() => ({
   setOption: vi.fn(),
 }));
 
-vi.mock("echarts", () => ({
+vi.mock("../lib/charts", () => ({
   init: () => ({
     setOption: chartMocks.setOption,
     resize: () => {},
@@ -60,6 +60,21 @@ describe("StationChart", () => {
     );
 
     expect(screen.getByLabelText("Wykres pomiarów stacji")).toBeInTheDocument();
+  });
+
+  it("keeps all dense readings and null gaps without allocating thousands of symbols", () => {
+    const observations = Array.from({ length: 5000 }, (_, i) => observation({
+      observed_at: new Date(i * 60000).toISOString(),
+      value: i === 250 ? null : i / 10,
+      missing: i === 250,
+    }));
+    render(<StationChart seriesKind="history" observations={observations} />);
+    const line = chartMocks.setOption.mock.calls[0][0].series[0];
+    expect(line.showSymbol).toBe(false);
+    expect(line.connectNulls).toBe(false);
+    expect(line.data).toHaveLength(5000);
+    expect(line.data[250].value[1]).toBeNull();
+    expect(line.data[251].value[1]).toBe(25.1);
   });
 
   it("renders live and archive as separate series and keeps source nulls as gaps", () => {

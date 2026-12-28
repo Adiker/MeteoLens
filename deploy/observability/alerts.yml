@@ -49,3 +49,15 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "No successful MeteoLens backup has been recorded in 30 hours"}
+      - alert: MeteoLensReadCapacity
+        expr: increase(meteolens_query_wait_seconds_count{result="busy"}[5m]) >= 3
+        labels: {severity: warning}
+        annotations: {summary: "At least three API reads timed out waiting for capacity in five minutes"}
+      - alert: MeteoLensSlowReads
+        expr: |
+          histogram_quantile(0.95, sum by (route, le) (
+            rate(meteolens_http_request_duration_seconds_bucket{method="GET",route=~"/api/v1/(map/layers|export/map.geojson|stations/.*/observations)"}[5m])
+          )) > 0.5
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "MeteoLens map or observation p95 exceeds 500 ms"}
