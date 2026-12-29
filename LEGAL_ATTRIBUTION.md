@@ -74,8 +74,30 @@ Dane Instytutu Meteorologii i Gospodarki Wodnej - Państwowego Instytutu Badawcz
 - GeoJSON exports in top-level `properties.attribution` or `metadata`.
 - PNG exports as visible caption or metadata sidecar if visible caption is not
   technically possible.
-- Future PDF reports in footer and report metadata.
+- PDF reports in every page footer and document metadata.
 - README and documentation.
+
+## PDF reports
+
+Every page prints both long Polish notices above plus the shared
+`ALERTING_DISCLAIMER`. The PDF subject repeats them and includes applicable
+geometry credits. The author is MeteoLens. The title identifies the report,
+and creation time and visible generation time agree in UTC. A warning report
+quotes the current IMGW-PIB record. Local alerts, saved rules and thresholds
+do not enter a report.
+
+Use the approved manifest attribution verbatim for PRG/GUGiK administrative
+boundaries, WMO OSCAR/Surface station coordinates and II aPGW hydro basins
+when used for display or spatial analysis. Retain approximation and missing
+geometry labels. The archive appendix preserves source and file provenance.
+CODZ days carry no inferred measurement hour. The report writer embeds
+subsets of the bundled DejaVu Sans regular and bold fonts. Their
+[Bitstream Vera license and notices](backend/app/reports/fonts/LICENSE.txt)
+are distributed with the font files.
+
+The [fixture examples](docs/power-user/PDF_EXPORT_PLAN.md) use synthetic
+readings and geometry. They are for testing and do not establish conditions
+at any location.
 
 ## Commercial And Public Use
 

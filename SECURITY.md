@@ -10,15 +10,16 @@ coordinate a fix before public disclosure.
 
 ## Deployment model and limits
 
-MeteoLens has three HTTP route categories: public read-only data, exports, and
-metadata routes; expensive product-frame rendering; and administrative archive
-backfill. Archive backfill is disabled unless `METEOLENS_ADMIN_TOKEN` is
-configured. Enabled deployments require that exact value in
+MeteoLens groups HTTP routes by cost and privilege. Public reads serve data,
+exports and metadata. Expensive routes render product frames and PDFs.
+Administrative routes handle archive backfill, which stays disabled unless
+`METEOLENS_ADMIN_TOKEN` is configured. Enabled deployments require that exact
+value in
 `X-MeteoLens-Admin-Token`; it is an operator credential, not a user account
 system. Store it outside git and never expose it to browser code.
 
 The production nginx entrypoint applies a 64 KB request-body maximum, finite
-timeouts, per-IP public and product-render request limits, and HTTP security
+timeouts, per-IP public, product-render and PDF limits, and HTTP security
 headers. The backend coalesces duplicate in-flight renders, limits render
 concurrency, permits only one archive import, and applies an archive duplicate
 range cooldown. Product download size remains bounded. Product render downloads
@@ -35,6 +36,22 @@ the trusted range to that network before treating the limits as per-client.
 The production backend is non-root, read-only outside `/data`, capability-free,
 and uses `no-new-privileges`. Nginx is likewise non-root and read-only apart
 from its temporary filesystem.
+
+## PDF boundary
+
+Public PDFs accept only validated report parameters. The single worker has
+no shell, arbitrary file or URL inputs, markup interpreter, browser or remote
+fonts. Server configuration selects the read-only database and cache roots.
+The worker also rejects Python socket connection and DNS audit events as a
+defense in depth. The process is not a general-purpose sandbox. Keep trusted
+geometry manifests and server assets under operator control.
+
+Keep report query strings out of access logs. Coordinates can be sensitive.
+The nginx access log uses `$uri` and rate-limit messages for this route use
+notice level below the standard warning threshold. Review custom proxies,
+tracing and error logs as well. Downloads are private and uncached, but any
+recipient can read the coordinates in a shared location file. See the
+[limits and failure contract](API_CONTRACT.md#pdf-reports).
 
 ## CI and supply-chain checks
 

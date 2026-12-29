@@ -28,8 +28,8 @@ observability/backup/recovery, Stage 21 validation plus this alpha tag,
 reviewed Stage 22 hydro basin geometry, and bounded Stage 23 daily CODZ
 hydrological archive backfill, plus Stage 24 prospective warning history and
 change timeline) are implemented. Stage 25 adds measured performance limits,
-source isolation and visible stale-data notices. PDF reports remain planned
-for Stage 26. See
+source isolation and visible stale-data notices. Stage 26 adds five
+[printable reports](#pdf-weather-briefings) from local data. See
 [TASKS.md](TASKS.md) for the full staged backlog.
 
 The working package name is `meteolens`. Possible future product names:
@@ -373,11 +373,39 @@ The target layout is specified in [UI_UX.md](UI_UX.md).
   events, classification basis, completeness boundary, attribution, processed
   notice, and official-warning disclaimer.
 - PNG for the current map view.
-- PDF reports are not implemented; the optional plan is documented in
-  [docs/power-user/PDF_EXPORT_PLAN.md](docs/power-user/PDF_EXPORT_PLAN.md).
+- PDF for a station range, location, current warning, source freshness or
+  selected map view.
 
 Every export must include IMGW-PIB attribution and, when applicable, a processed
 data notice.
+
+### PDF weather briefings
+
+Open a station, current warning or location and choose its **Raport … · PDF**
+button. The toolbar's **Eksport danych** menu offers map and source reports.
+Review the selection, then choose **Pobierz PDF**. Check location coordinates
+before sharing the file. The report contains a copy of the data available at
+generation time. Consult IMGW-PIB for official warnings.
+
+Station reports default to seven UTC dates ending on the last known measurement.
+A single snapshot cannot establish a week of measurements. Check the actual
+coverage, per-point origin and missing values. If the download is too large,
+select one metric or a shorter range (31 days and 500 points maximum).
+Wait before retrying a busy renderer. Maps use local outlines and markers.
+Product frames appear as availability information only.
+
+Reinstall backend dependencies after updating. The package includes the fonts.
+Generate eight offline examples without starting a server or refreshing data.
+
+```bash
+cd backend
+uv sync --frozen --extra dev --python 3.12
+.venv/bin/python -m tests.report_samples ../out/reports
+```
+
+See the [PDF guide and QA steps](docs/power-user/PDF_EXPORT_PLAN.md),
+[HTTP parameters](API_CONTRACT.md#pdf-reports) and
+[load test results](docs/release/STAGE_26_PERFORMANCE.md).
 
 ## Attribution
 

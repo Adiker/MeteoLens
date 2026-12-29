@@ -27,9 +27,10 @@ missing-field metadata, and processed-data notices.
 
 - Route categories are deliberately small and deployment-visible: **public**
   (read-only health/data/map/export/product-metadata routes), **expensive**
-  (product rendering), and **administrative** (archive backfill).
+  (product rendering and PDF generation), and **administrative** (archive backfill).
 - Production nginx limits public API traffic to 60 requests/minute/IP (burst
-  30) and product renders to 10 requests/minute/IP (burst 2).
+  30), product renders to 10 requests/minute/IP (burst 2), and PDF downloads
+  to 6 requests/minute/IP (burst 1).
 - Public users should call MeteoLens, not IMGW archive/product files directly.
   Product rendering has a configurable one-render default concurrency bound and
   coalesces simultaneous identical requests. Archive import is single-concurrent
@@ -671,8 +672,72 @@ state, and per-layer feature/record/missing-geometry counts. It is intended for
 automation, troubleshooting, and reproducible power-user views, not as a
 replacement for GeoJSON data exports.
 
-Report-like PDF exports are not implemented. The optional future plan is in
-[`docs/power-user/PDF_EXPORT_PLAN.md`](docs/power-user/PDF_EXPORT_PLAN.md).
+## PDF reports
+
+The five read-only GET routes below produce Polish A4 downloads. There is no
+request body. Send at most 2,048 bytes of query string. Send each named
+parameter once and omit unused options. Unknown fields, repeated parameters
+and non-finite coordinates fail validation. Only server configuration supplies
+paths. There are no templates, callback URLs or arbitrary text fields.
+
+| GET path | Required query | Optional query |
+| --- | --- | --- |
+| `/api/v1/reports/station.pdf` | `station_id`, `from`, `to` | `metric` |
+| `/api/v1/reports/location.pdf` | `lat`, `lon` | `radius_km` defaults to 50, greater than 0 through 500 |
+| `/api/v1/reports/warning.pdf` | `warning_id` | None |
+| `/api/v1/reports/freshness.pdf` | None | None |
+| `/api/v1/reports/map.pdf` | `layers`, `bbox` | `max_delay_minutes`, `stale_only`, `product_id`, `frame_time` |
+
+Example requests against a local instance with a seeded cache follow.
+
+```http
+GET /api/v1/reports/station.pdf?station_id=hydro%3A151140030&from=2026-06-24&to=2026-06-30&metric=water_level
+GET /api/v1/reports/location.pdf?lat=51.52&lon=14.82&radius_km=50
+GET /api/v1/reports/warning.pdf?warning_id=warningsmeteo%3ASk20260630043222424
+GET /api/v1/reports/freshness.pdf
+GET /api/v1/reports/map.pdf?layers=hydro_stations,warnings_meteo&bbox=14,48,24,55&max_delay_minutes=60
+```
+
+- Station dates are inclusive `YYYY-MM-DD` UTC calendar dates, up to 31 days.
+  IDs use the existing station namespaces, including `synop-archive`. Select a
+  normalized metric key or omit for all. The report reads raw history only,
+  up to 500 points in total. A 501st row rejects the entire export.
+  An empty range may fall back to one cache snapshot.
+  Undated or out-of-range readings are separate from the coverage and counts.
+  A history-only station may have an empty selection with unknown origin.
+  The live source status applies only to the live cache. Daily archive records
+  show the day and import time with unknown measurement delay.
+- Warning IDs are the current cache IDs from `/warnings`, including the source
+  prefix. Encode spaces and colons. An ambiguous ID gets 409. No warning
+  history is reconstructed. Location results include up to ten nearby stations.
+  Both location and map show up to 25 warning summaries with coverage notes.
+  Local rules, saved places and alert acknowledgements are excluded.
+- Supply WGS84 coordinates, latitude −90 to 90 and longitude −180 to 180.
+  Map `bbox` is a single west,south,east,north string without wraparound,
+  at least 0.00001 degrees in each dimension. `layers` is one comma-separated
+  list of one to five distinct [map keys](#map-layers). The optional integer
+  delay ceiling runs from 0 to 525600 minutes. Stations with unknown delay
+  remain visible. `stale_only` defaults to false. These filters apply only to
+  station layers. A timezone-aware ISO `frame_time` requires `product_id`.
+  Only a reviewed COSMO ID can select a cached product listing. No product
+  URL, download, tile or raster rendering is involved.
+- Freshness describes the six latest local source generations. Failed reads
+  and missing products stay explicit. No report triggers an upstream request.
+
+Success is `200 application/pdf`, `Content-Disposition: attachment` with a
+fixed `meteolens-<kind>.pdf` filename, `Cache-Control: private, no-store` and
+`X-Content-Type-Options: nosniff`. The maximum response is 2 MiB and 40 pages.
+Timestamps, provider credits, data quality and usage notices are in the
+document. View [templates and resource limits](docs/power-user/PDF_EXPORT_PLAN.md).
+
+Application failures return JSON under `detail.error.code`. Treat 404
+`not_found`, 409 `ambiguous_warning`, and 422 `invalid_report` or
+`report_limit` as requests to change the selection. A 503 may report
+`cache_empty`, `cache_invalid`, `history_unavailable`, `report_failed` or
+`report_busy`. Only one PDF worker runs per API process. There is no queue.
+Honor `Retry-After: 1` on busy responses. An 8-second worker timeout gives
+504 `report_timeout`. Disconnects stop the worker and may log 499. Production
+nginx can return 429 before the application, without a JSON body.
 
 ## Raw Expert Data
 

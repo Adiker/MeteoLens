@@ -478,8 +478,7 @@ client with OpenAPI-generated metadata from
 `scripts/api/generate_ts_client.py`. Runnable Node examples live under
 `examples/api/`. New exports include `GET /api/v1/export/warnings.geojson` and
 `GET /api/v1/export/map-state.json`; station observation range CSV/JSON exports
-remain the supported time-range export path. PDF reports remain planned only in
-`docs/power-user/PDF_EXPORT_PLAN.md`.
+remain supported. Stage 26 adds a separate PDF briefing path.
 
 ## Stage 17 - Post-Stage-16 Stabilization
 
@@ -956,53 +955,62 @@ attribution.
 
 Implementation tasks:
 
-- [ ] Add station reports.
-- [ ] Add location reports.
-- [ ] Add warning reports.
-- [ ] Add selected time-range reports.
-- [ ] Include maps and charts.
-- [ ] Include source timestamps.
-- [ ] Include retrieval timestamps.
-- [ ] Include data delay.
-- [ ] Include missing-value metadata.
-- [ ] Include imported/live-series labels.
-- [ ] Include IMGW-PIB, PRG/GUGiK, and WMO OSCAR/Surface attribution where
+- [x] Add station reports.
+- [x] Add location reports.
+- [x] Add current warning reports.
+- [x] Add source freshness and selected map summaries.
+- [x] Add selected time-range reports.
+- [x] Include maps and charts.
+- [x] Include source timestamps.
+- [x] Include retrieval timestamps.
+- [x] Include data delay.
+- [x] Include missing-value metadata.
+- [x] Include imported/live-series labels.
+- [x] Include IMGW-PIB, PRG/GUGiK, and WMO OSCAR/Surface attribution where
   applicable.
-- [ ] Include processed-data notices.
-- [ ] Include the official-warning disclaimer.
-- [ ] Design an accessible print layout.
-- [ ] Choose a server-side generation model.
-- [ ] Apply resource and abuse limits from Stages 19 and 25.
-- [ ] Generate sample reports only from fixtures in CI.
+- [x] Include processed-data notices.
+- [x] Include the official-warning disclaimer.
+- [x] Design an accessible print layout.
+- [x] Choose a server-side generation model.
+- [x] Apply resource and abuse limits from Stages 19 and 25.
+- [x] Generate sample reports only from fixtures in CI.
 
 Documentation tasks:
 
-- [ ] Update `docs/power-user/PDF_EXPORT_PLAN.md`.
-- [ ] Update `API_CONTRACT.md` for report endpoints.
-- [ ] Update `UI_UX.md` for report controls and print layout.
-- [ ] Update `LEGAL_ATTRIBUTION.md` for report attribution and metadata.
-- [ ] Update `README.md` and `TASKS.md` after implementation.
+- [x] Update `docs/power-user/PDF_EXPORT_PLAN.md`.
+- [x] Update `API_CONTRACT.md` for report endpoints.
+- [x] Update `UI_UX.md` for report controls and print layout.
+- [x] Update `LEGAL_ATTRIBUTION.md` for report attribution and metadata.
+- [x] Update `README.md` and `TASKS.md` after implementation.
 
 Test tasks:
 
-- [ ] Add deterministic report-generation tests.
-- [ ] Add fixture-only CI sample report tests.
-- [ ] Add accessibility and print-layout checks where practical.
-- [ ] Add tests for timestamps, missing metadata, imported/live labels,
+- [x] Add deterministic report-generation tests.
+- [x] Add fixture-only CI sample report tests.
+- [x] Add accessibility and print-layout checks where practical.
+- [x] Add tests for timestamps, missing metadata, imported/live labels,
   attribution, processed-data notices, and disclaimers.
-- [ ] Add abuse/resource-limit tests.
+- [x] Add abuse/resource-limit tests.
 
 Non-goals and blocked items:
 
-- [ ] Do not describe PDF reports as implemented until server-side generation,
+- Do not describe PDF reports as implemented until server-side generation,
   docs, and tests land.
-- [ ] Do not generate CI samples from live IMGW data.
-- [ ] Do not omit known limitations or data-quality metadata from reports.
+- Do not generate CI samples from live IMGW data.
+- Do not omit known limitations or data-quality metadata from reports.
 
 Acceptance criteria:
 
-- [ ] Reports are generated server-side within documented resource limits.
-- [ ] Reports preserve source timestamps, retrieval timestamps, delay,
+- [x] Reports are generated server-side within documented resource limits.
+- [x] Reports preserve source timestamps, retrieval timestamps, delay,
   missing-value metadata, attribution, processed-data notices, and disclaimers.
-- [ ] CI sample reports are deterministic and fixture-based.
-- [ ] PDF reports remain shareable alpha outputs, not official warnings.
+- [x] CI sample reports are deterministic and fixture-based.
+- [x] PDF reports remain shareable alpha outputs, not official warnings.
+
+The [Stage 26 guide](docs/power-user/PDF_EXPORT_PLAN.md) covers the five
+templates and QA. Automated fixture tests are part of the existing pytest
+and Playwright commands. [Local validation](docs/release/STAGE_26_VALIDATION.md)
+used fixtures without running hosted CI. The
+[load report](docs/release/STAGE_26_PERFORMANCE.md) records the full-load
+budget breaches. Remaining limits include metadata-only raster frames,
+current warnings only and untagged PDF output.

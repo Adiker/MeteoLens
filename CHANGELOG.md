@@ -4,6 +4,13 @@ All notable changes to MeteoLens will be documented in this file.
 
 ## Unreleased
 
+- Stage 26 adds five read-only PDF downloads with Polish text, local vector
+  maps, station charts, coverage and provenance, explicit missing values and
+  source credits. The map and detail panels support confirmation and
+  cancellation. A separate bounded worker enforces time and size limits.
+  Production nginx limits report traffic to six requests per minute per IP.
+  See [usage and limits](docs/power-user/PDF_EXPORT_PLAN.md).
+
 - Stage 25 adds offline load tests, measured budgets, read and render admission
   limits, bounded snapshot and projection caches, per-source degradation and
   explicit stale-data notices. It reduces SQLite, GRIB, map and chart work

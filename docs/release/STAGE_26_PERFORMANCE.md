@@ -1,5 +1,12 @@
 # Stage 26 PDF performance
 
+**Capacity finding.** All 120 timed reports finished within the worker
+deadline. At full concurrency, none of the three runs passed all the Stage 25
+latency checks. Four API reads plus a new PNG already put history over budget
+on the base. Adding the report increased contention across all five operations.
+Keep the single PDF slot and leave the existing thresholds in place.
+See also the [functional and print checks](STAGE_26_VALIDATION.md).
+
 ## Reproduction
 
 Use Linux with two available logical CPUs and a local checkout. The commands
@@ -137,6 +144,17 @@ history and a fresh COSMO render together while a report is running.
 These measurements exclude network latency, nginx throttling, sustained
 traffic, background imports and production geometry. Repeat them on target
 hardware before increasing concurrency.
+
+### Worker priority experiment
+
+Two additional pairs of stress runs compared the default worker priority
+with `os.nice(10)` in temporary copies of `ea8f8c3`. The run order was
+default, lowered, lowered, default. Each run used 20 rounds on CPUs 2 and 4.
+Both configurations missed five limits in the first pair and the history
+limit in the second pair. History p95 moved from 243.42 to 196.70 ms in the
+first pair and from 142.03 to 174.28 ms in the second. Lowering priority
+did not improve the pass count. The shipped worker retains its default
+priority. The experiment is separate from the 120 timed requests above.
 
 ## Disconnect and retry
 

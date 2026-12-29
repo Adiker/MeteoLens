@@ -114,7 +114,7 @@ reviewed WMO OSCAR/Surface coordinate dataset for current IMGW SYNOP stations.
 Stages 0-21 are implemented and documented. Stage 21 published the first
 public alpha tag `v0.1.0-alpha` after current-main validation, reviewed SYNOP
 identifier reconciliation, and the 2026-07-20 automated pre-tag suite. Stages
-22-25 are implemented. Stage 26 remains planned.
+22-26 are implemented. PDF downloads remain an alpha feature.
 
 ## v7 - Public Alpha Readiness
 
@@ -164,15 +164,14 @@ can resume without treating legally or technically unresolved datasets as done.
 
 ## v9 - Scale And Reporting
 
-Once hardening and the next hydrology/history features are defined, the final
-planned group focuses on measured scale and shareable reports.
+These stages cover measured scale and shareable reports.
 
 - Stage 25 - [Performance and scalability hardening](docs/release/STAGE_25_PERFORMANCE.md) (done). Measured frontend bundle
   size, GeoJSON payloads, API bounds, SQLite indexes, GRIB memory behavior,
   render/import execution paths, startup/cache warmup, resource budgets, and
   load-test thresholds for a single Docker Compose deployment.
-- Stage 26 - PDF reports and shareable weather briefings: generate
-  server-side station, location, warning, and selected time-range reports with
+- Stage 26 - [PDF reports and shareable weather briefings](docs/power-user/PDF_EXPORT_PLAN.md)
+  (alpha). Server-side station ranges, location, warning, map and freshness reports with
   maps, charts, timestamps, data delay, missing-value metadata, live/imported
   labels, attribution, processed-data notices, official-warning disclaimers,
   accessible print layout, resource limits, and deterministic fixture-only CI
