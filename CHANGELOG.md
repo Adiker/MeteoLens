@@ -4,6 +4,9 @@ All notable changes to MeteoLens will be documented in this file.
 
 ## Unreleased
 
+- Stage 26 pins the upstream Pillow fix for CVE-2026-137940 while a patched
+  release is pending. Local backend builds need JPEG and zlib headers.
+
 - Stage 26 adds five read-only PDF downloads with Polish text, local vector
   maps, station charts, coverage and provenance, explicit missing values and
   source credits. The map and detail panels support confirmation and

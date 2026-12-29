@@ -12,6 +12,8 @@ dependencies = [
   "prometheus-client>=0.25.0,<0.26.0",
   "uvicorn[standard]>=0.30.0",
   "reportlab>=4.4,<5",
+  # GHSA-rr9w-vmjp-9cg9. Replace with a patched Pillow release once available.
+  "pillow @ https://github.com/python-pillow/Pillow/archive/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08.tar.gz#sha256=df52016021bf423b62e56a09d5feb303d3ff429c320df4b2dbe7dff6bff25e05",
 ]
 
 [project.optional-dependencies]
@@ -25,6 +27,9 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["app"]

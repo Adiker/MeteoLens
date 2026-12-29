@@ -87,6 +87,8 @@ jobs:
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
+      - name: Install native Pillow build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential libjpeg-dev zlib1g-dev
       - run: uv sync --frozen --extra dev
       - run: uv run ruff check .
       - run: uv run pytest
@@ -135,6 +137,8 @@ jobs:
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
+      - name: Install native Pillow build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential libjpeg-dev zlib1g-dev
       - run: uv sync --frozen --extra dev
         working-directory: backend
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
