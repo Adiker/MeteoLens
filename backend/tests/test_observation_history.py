@@ -84,6 +84,7 @@ def test_init_db_migrates_legacy_history_before_origin_index(monkeypatch, tmp_pa
         "source_file_last_modified",
     } <= columns
     assert {"idx_obs_origin", "idx_obs_archive_kind_time"} <= indexes
+    assert "idx_obs_archive_station_metric_time" in indexes
     run_columns = {
         row["name"] for row in connection.execute("PRAGMA table_info(archive_import_runs)")
     }

@@ -310,3 +310,20 @@ IMGW-PIB attribution and the processed-data notice.
 - Radar composite files are high-value, but current public file delivery is
   blocked at the source. Re-review terms, projection metadata, and download
   behavior before implementing radar rendering.
+
+## Stage 27 archive explorer
+
+The explorer reuses the reviewed IMGW-PIB daily SYNOP and CODZ imports
+and the existing PRG/GUGiK boundaries and WMO OSCAR/Surface station
+coordinates. Its map shows the active dataset attributions from the
+geometry manifest. Archive-only IDs do not acquire coordinates by name.
+Data downloads contain no map or coordinates. They preserve station and
+file provenance, processing information, missing values and the warning
+disclaimer. Read `attribution`, `processed_notice` and `disclaimer` at
+JSON top level or in the CSV report metadata. The existing source terms
+and review requirements remain in force.
+
+The synthetic fixture uses invented observations with marked test runs.
+The interface, example downloads and filenames identify them separately.
+The reference seasons are a user-selected descriptive comparison.
+MeteoLens is not an official source of warnings or climatological normals.

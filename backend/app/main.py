@@ -4,6 +4,7 @@ import re
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from threading import Event
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
@@ -12,6 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.extremes import router as extremes_router
 from app.api.health import router as health_router
 from app.api.reports import router as report_router
 from app.api.v1 import router as v1_router
@@ -113,9 +115,14 @@ def create_app() -> FastAPI:
     reads = asyncio.Semaphore(4)
     renders = asyncio.Semaphore(4)
     reports = asyncio.Semaphore(1)
+    analyses = asyncio.Semaphore(1)
+    idle = app.state.interactive_idle = Event()
+    idle.set()
+    active_reads = 0
 
     @app.middleware("http")
     async def request_observability(request: Request, call_next):
+        nonlocal active_reads
         supplied = request.headers.get("X-Request-ID", "")
         request_id = supplied if _REQUEST_ID.fullmatch(supplied) else str(uuid4())
         token = set_request_id(request_id)
@@ -146,7 +153,25 @@ def create_app() -> FastAPI:
                             },
                         )
                         return response
+                elif request.url.path == "/api/v1/extremes":
+                    gate = analyses
+                    if len(request.scope["query_string"]) > 2048:
+                        response = JSONResponse(
+                            status_code=414,
+                            headers={"Cache-Control": "no-store"},
+                            content={
+                                "detail": {
+                                    "error": {
+                                        "code": "query_too_long",
+                                        "message": "Zbyt długie zapytanie.",
+                                    }
+                                }
+                            },
+                        )
+                        return response
                 try:
+                    if gate is analyses and gate.locked():
+                        raise TimeoutError
                     async with asyncio.timeout(1):
                         await gate.acquire()
                 except TimeoutError:
@@ -164,6 +189,9 @@ def create_app() -> FastAPI:
                         },
                     )
                 else:
+                    if gate is reads:
+                        active_reads += 1
+                        idle.clear()
                     try:
                         metrics.query_wait.labels(result="ok").observe(
                             time.perf_counter() - started
@@ -171,6 +199,10 @@ def create_app() -> FastAPI:
                         with metrics.active_queries.track_inprogress():
                             response = await call_next(request)
                     finally:
+                        if gate is reads:
+                            active_reads -= 1
+                            if not active_reads:
+                                idle.set()
                         gate.release()
                 response.headers.setdefault("Cache-Control", "no-store")
             else:
@@ -232,6 +264,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(v1_router)
     app.include_router(report_router)
+    app.include_router(extremes_router)
     return app
 
 

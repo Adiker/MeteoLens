@@ -14,6 +14,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
 from io import BytesIO, StringIO
+from math import isfinite
 from typing import Any
 from uuid import uuid4
 
@@ -1854,6 +1855,15 @@ def parse_synop_daily_zip(
                     value = _parse_optional_float(row.get(field))
                     status = str(row.get(status_field) or "").strip()
                     missing = status == "8"
+                    # Distinguish blank no-phenomenon from corrupt text that
+                    # would otherwise normalize to the same null (including NaN).
+                    invalid_rain = (
+                        field == "SMDB" and status == "9"
+                        and bool((row.get(field) or "").strip())
+                        and (value is None or not isfinite(value))
+                    )
+                    if invalid_rain:
+                        value = None
                     if missing:
                         value = None
                     if value is None and not missing and status != "9":
@@ -1881,6 +1891,7 @@ def parse_synop_daily_zip(
                                 resolution.mapping_retrieved_at
                             ),
                             "archive_kind": "synop_daily",
+                            "quality_status": "invalid_source_value" if invalid_rain else None,
                             "temporal_resolution": "1d",
                         }
                     )
