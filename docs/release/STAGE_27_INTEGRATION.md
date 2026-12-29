@@ -1,5 +1,7 @@
 # Stacked Stage 27 on the PDF branch
 
+See the [performance follow-up](STAGE_27_PERFORMANCE_FOLLOWUP.md) for the latest results after the Pillow update.
+
 **Merge blocked by performance budgets.** This separate run compares
 four revisions on one Cloud host. The earlier Stage 26 and Stage 27
 reports used different workloads. Their numbers are excluded here.

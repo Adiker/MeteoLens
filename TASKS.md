@@ -1062,3 +1062,8 @@ The stacked branch preserves the five PDF routes and adds the two explorer
 routes. [Targeted validation and matched workloads](docs/release/STAGE_27_INTEGRATION.md)
 show that concurrent PDF and analysis traffic still exceeds history and
 PNG budgets in both submission orders. This blocks merge.
+
+The [performance follow-up](docs/release/STAGE_27_PERFORMANCE_FOLLOWUP.md)
+measures bounded PDF dispatch and source-grid palette reuse. Both mixed
+arrival orders still miss history, PNG and PDF limits on the updated stack.
+Keep the draft blocked pending validation on reserved hardware.
