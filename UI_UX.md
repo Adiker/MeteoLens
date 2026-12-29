@@ -351,3 +351,40 @@ The client deadline is 15 seconds. The [print template](docs/power-user/PDF_EXPO
 uses high-contrast text, fixed A4 margins, repeated table headings, local
 fonts, labelled values and per-page responsibility notices. The application
 and documents use Polish. The browser controls native date presentation.
+
+## Stage 27 — Ekstrema i klimat
+
+Open **Ekstrema** from the main toolbar. A keyboard user lands on the
+panel heading. Escape closes the panel and restores focus to the toggle.
+The existing MapLibre map stays visible next to the panel or above the
+mobile bottom sheet. Both themes use text, numerical labels and a legend
+to distinguish qualifying values, other values and unavailable data.
+
+- Select compatible stations by map, list or exact ID. The orange points
+  show the location catalogue. They cannot confirm a historical observation
+  or an unchanged station site. Unmapped archive IDs remain in the table.
+  Labels on the map show only the active source day and period.
+- **Poznań-Ławica · 22.06.2021** sets the query and selected date. The
+  result depends on local imports. The offline fixture displays a synthetic
+  banner, map label and named downloads. Real imports never fall back to it.
+- **Zmień parametry** allows adding stations, changing the metric, threshold
+  or reference and setting the start of period B. The server aligns the
+  two periods by ordinal day. The table always shows the actual dates and
+  independent denominators. Selecting its station button updates the chart,
+  episodes, coverage, reference and ranking. The day/month/year shortcuts
+  start a fresh analysis around the selected day and clear period B.
+- The date control, chart slider, ranked dates, episode starts and calendar
+  share the active day. Calendar arrows step a day or a week. Gaps stay
+  visible. The day details retain source status, station code and retrieval
+  time where available. Expert mode adds the selected day and source JSON.
+- Show partial coverage beside totals, missing reference reasons, overlaps
+  and limitations on precipitation intensity and gauge comparisons.
+  **Metoda i źródła** explains the calculation. CSV and JSON preserve the
+  complete displayed analysis including all selected stations and periods.
+- During analysis the user can cancel. Editing parameters, closing the
+  panel or reaching the 15-second deadline discards obsolete responses.
+  Validation, connection failures, busy service and no usable observations
+  have explicit states. An unavailable day never becomes a plotted zero.
+
+See the [walkthrough](README.md#ekstrema-i-klimat-stage-27) and
+[methodology](docs/products/EXTREMES.md).

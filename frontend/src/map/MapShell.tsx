@@ -3,7 +3,8 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import maplibregl from "maplibre-gl";
 import { useEffect, useMemo, useRef } from "react";
 
-import { productRenderUrl, type StationFeature } from "../api/client";
+import { productRenderUrl } from "../api/client";
+import { useExtremesContext, type ArchiveSite } from "../api/extremesContext";
 import { useGeometryDatasetsQuery, useMapLayersQuery } from "../api/queries";
 import { useTimelineFrames } from "../hooks/useTimelineFrames";
 import { cacheStatusLabel } from "../lib/format";
@@ -18,6 +19,7 @@ import {
 import { LAYERS, STATION_LAYERS, STATION_TYPE_COLOR, WARNING_LAYERS } from "../lib/layers";
 import { decodePermalink } from "../lib/permalink";
 import { useAppStore } from "../store/appStore";
+import { archiveLayers, showBoundaries } from "./extremes";
 import { filterStationFeaturesByDelay, filterStationFeaturesByStaleCache } from "./stationFilters";
 
 const STATIONS_SOURCE = "stations";
@@ -66,7 +68,7 @@ function applyProductOverlay(map: maplibregl.Map, overlay: ProductOverlay | null
   }
 }
 
-function collection(features: StationFeature[]): GeoJSON.FeatureCollection {
+function collection(features: ArchiveSite[]): GeoJSON.FeatureCollection {
   // The full response remains available to panels, filters and exports.
   return {
     type: "FeatureCollection",
@@ -123,12 +125,19 @@ export function MapShell() {
   const loadedRef = useRef(false);
 
   const activeLayers = useAppStore((state) => state.activeLayers);
-  const selection = useAppStore((state) => state.selection);
-  const maxDataDelayMinutes = useAppStore((state) => state.filters.maxDataDelayMinutes);
-  const onlyStaleCache = useAppStore((state) => state.filters.onlyStaleCache);
-  const overlayEnabled = useAppStore((state) => state.timeline.overlayEnabled);
+  const extremes = useAppStore((state) => state.extremes);
+  const selection = useAppStore((state) => state.extremes ? null : state.selection);
+  const maxDataDelayMinutes = useAppStore((state) => state.extremes ? null : state.filters.maxDataDelayMinutes);
+  const onlyStaleCache = useAppStore((state) => !state.extremes && state.filters.onlyStaleCache);
+  const overlayEnabled = useAppStore((state) => !state.extremes && state.timeline.overlayEnabled);
 
-  const activeMapLayerKeys = LAYERS.filter((layer) => activeLayers[layer.key]).map((layer) => layer.key);
+  const exploring = Boolean(extremes);
+  const context = useExtremesContext(exploring);
+  const boundaries = exploring ? context.data?.boundaries : undefined;
+  const archiveSites = extremes?.family === "synop" ? context.data?.stations : undefined;
+  const activeMapLayerKeys = extremes
+    ? archiveLayers(extremes.family, context.isError)
+    : LAYERS.filter((layer) => activeLayers[layer.key]).map((layer) => layer.key);
   const mapQuery = useMapLayersQuery(activeMapLayerKeys, true);
   const issues = (mapQuery.data?.cache ?? []).filter(({ status }) => status.status !== "fresh");
   const notices = issues.map(({ source_key, status }) =>
@@ -137,6 +146,8 @@ export function MapShell() {
   if (mapQuery.isError || mapQuery.isPaused) {
     notices.push("Nie udało się odświeżyć mapy. Dane mogą być nieaktualne.");
   }
+  if (exploring && context.isError) notices.push("Geometria archiwum niedostępna.");
+  if (exploring && context.data?.missing_fields.length) notices.push("Niepełna geometria archiwum.");
   const geometryQuery = useGeometryDatasetsQuery();
   const geometryAttributions = useMemo(
     () => loadedGeometryAttributions(geometryQuery.data?.datasets),
@@ -144,6 +155,7 @@ export function MapShell() {
   );
 
   const stationFeatures = useMemo(() => {
+    if (archiveSites) return archiveSites;
     const byDelay = filterStationFeaturesByDelay(
       (mapQuery.data?.layers ?? [])
         .filter((layer) => STATION_LAYERS.some((stationLayer) => stationLayer.key === layer.key))
@@ -157,7 +169,7 @@ export function MapShell() {
         .filter(({ status }) => status.status !== "fresh")
         .map(({ source_key }) => source_key),
     );
-  }, [mapQuery.data, maxDataDelayMinutes, onlyStaleCache]);
+  }, [mapQuery.data, maxDataDelayMinutes, onlyStaleCache, archiveSites]);
   const warningFeatures = useMemo(
     () =>
       (mapQuery.data?.layers ?? [])
@@ -184,6 +196,7 @@ export function MapShell() {
   const featuresRef = useRef(stationFeatures);
   const warningFeaturesRef = useRef(warningFeatures);
   const geometryAttributionsRef = useRef(geometryAttributions);
+  const boundariesRef = useRef(boundaries);
   const selectionRef = useRef(selection);
   const productOverlayRef = useRef(productOverlay);
 
@@ -223,14 +236,16 @@ export function MapShell() {
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), "bottom-left");
     map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
 
-    map.on("load", () => {
+    // The local station layer and PRG backdrop must not wait for raster
+    // tiles. The style is ready before the first map "load" event.
+    map.on("style.load", () => {
       map.addSource(STATIONS_SOURCE, { type: "geojson", data: collection(featuresRef.current) });
       map.addLayer({
         id: STATIONS_LAYER,
         type: "circle",
         source: STATIONS_SOURCE,
         paint: {
-          "circle-radius": 5,
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 2.5, 2, 4, 3, 5, 5],
           "circle-stroke-width": 1,
           "circle-stroke-color": "#ffffff",
           "circle-color": [
@@ -261,10 +276,14 @@ export function MapShell() {
         },
       });
 
+      if (boundariesRef.current) showBoundaries(map, boundariesRef.current, STATIONS_LAYER);
+
       map.on("click", STATIONS_LAYER, (event) => {
         const id = event.features?.[0]?.properties?.id;
         if (typeof id === "string") {
-          select({ kind: "station", id });
+          const layer = useAppStore.getState().extremes;
+          if (layer) layer.onPick?.(id);
+          else select({ kind: "station", id });
         }
       });
       map.on("mouseenter", STATIONS_LAYER, () => {
@@ -335,6 +354,7 @@ export function MapShell() {
     });
 
     map.on("moveend", () => {
+      if (useAppStore.getState().extremes) return;
       const center = map.getCenter();
       setMapView({ lng: center.lng, lat: center.lat, zoom: map.getZoom() });
     });
@@ -423,9 +443,87 @@ export function MapShell() {
     map.setFilter(SELECTED_LAYER, selectedFilter(id));
   }, [selection]);
 
+  useEffect(() => {
+    if (!boundariesRef.current && !boundaries) return;
+    boundariesRef.current = boundaries;
+    const map = mapRef.current;
+    if (map && loadedRef.current) showBoundaries(map, boundaries, STATIONS_LAYER);
+  }, [boundaries]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !exploring) return;
+    const old = { center: map.getCenter(), zoom: map.getZoom() };
+    map.setMinZoom(2.5);
+    const fitCountry = () => {
+      const height = map.getContainer().clientHeight;
+      map.fitBounds([[14.05, 48.92], [24.24, 54.96]], {
+        padding: { left: 18, right: 18, top: Math.min(60, height * 0.28), bottom: 10 },
+        animate: false,
+      });
+    };
+    map.resize();
+    fitCountry();
+    map.on("resize", fitCountry);
+    return () => {
+      if (!mapRef.current) return;
+      map.off("resize", fitCountry);
+      map.setMinZoom(4);
+      map.jumpTo(old);
+    };
+  }, [exploring]);
+
+  // Labels annotate the visible map features. Never move an archive-only
+  // code to a similarly named site or infer a historical position.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !extremes) return;
+    const markers: maplibregl.Marker[] = [];
+    for (const [i, { id, caption, exceeds }] of extremes.labels.entries()) {
+      const match = stationFeatures.find((s) => s.properties.id === id);
+      if (!match) continue;
+      const element = document.createElement("span");
+      element.className = "pointer-events-none max-w-28 truncate rounded px-2 py-1 text-xs font-bold text-white shadow md:max-w-44 " +
+        (exceeds == null ? "bg-slate-700" : exceeds ? "bg-violet-800" : "bg-teal-800");
+      element.textContent = extremes.date ? caption : match.properties.name;
+      const above = i % 2 === 0;
+      const width = map.getContainer().clientWidth;
+      const x = map.project(match.geometry.coordinates).x;
+      // Keep the value visible for stations near an edge. Split a small
+      // cluster between the left and right sides of its station markers.
+      const half = Math.min(96, width / 4);
+      const side = x < half ? 1 : x > width - half ? -1 : i < 2 ? 0.7 : -0.7;
+      const dx = Math.max(half - x, Math.min(width - half - x, side * half));
+      markers.push(new maplibregl.Marker({ element, anchor: above ? "bottom" : "top", offset: [dx, above ? -8 : 8] })
+        .setLngLat(match.geometry.coordinates).addTo(map));
+    }
+    return () => { markers.forEach((marker) => marker.remove()); };
+  }, [extremes, stationFeatures]);
+
   return (
-    <div className="relative h-full w-full bg-muted">
-      {notices.length > 0 && (
+    <div className="relative h-full min-h-0 min-w-0 w-full overflow-hidden bg-muted">
+      {extremes && (
+        <div className="pointer-events-none absolute inset-x-2 top-1 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 rounded bg-card/95 px-2 py-1 text-xs shadow md:inset-x-3 md:top-3 md:py-2">
+          <span>
+            <span className="mr-1 inline-block size-2 rounded-full" style={{ backgroundColor: STATION_TYPE_COLOR[extremes.family] }} />
+            {extremes.family === "synop" ? "SYNOP" : "Hydro"} · {stationFeatures.length} na mapie
+          </span>
+          {extremes.date && (
+            <>
+              <strong>{extremes.date}{extremes.synthetic && " · symulacja"}</strong>
+              <span><span className="mr-1 inline-block size-2 bg-violet-800" />spełnia próg</span>
+              <span><span className="mr-1 inline-block size-2 bg-teal-800" />poza progiem</span>
+              <span><span className="mr-1 inline-block size-2 bg-slate-700" />brak</span>
+            </>
+          )}
+          {notices.length > 0 && (
+            <span role="status" className="bg-amber-100 px-1 text-amber-950">
+              Mapa · {notices.join(" · ")}
+            </span>
+          )}
+        </div>
+      )}
+      {!extremes && notices.length > 0 && (
         <div role="status" className="pointer-events-none absolute inset-x-3 top-3 z-10 rounded bg-amber-100 px-3 py-2 text-xs font-medium text-amber-950 shadow lg:left-[390px] lg:right-16">
           {notices.join(" · ")}
         </div>

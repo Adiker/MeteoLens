@@ -1,0 +1,45 @@
+.extremes {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  scroll-padding-top: 4rem;
+}
+
+.ex-label {
+  @apply flex min-w-0 flex-col gap-1 text-xs font-medium;
+}
+
+.extremes :is(input:not([type="checkbox"], [type="range"]), select) {
+  @apply block min-h-10 w-full min-w-0 rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground;
+}
+
+.extremes :focus-visible {
+  @apply outline outline-2 outline-offset-2 outline-primary;
+}
+
+.ex-button {
+  @apply inline-flex min-h-9 items-center justify-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-sm font-medium hover:bg-muted;
+}
+
+.ex-primary, .ex-button[aria-pressed=true] {
+  @apply border-primary bg-primary text-white hover:bg-primary/90 dark:text-slate-950;
+}
+
+.ex-link {
+  @apply min-h-8 rounded px-1 text-sm font-medium text-primary underline-offset-2 hover:underline;
+}
+
+.extremes table {
+  @apply w-full border-collapse text-right text-xs;
+}
+
+.extremes th, .extremes td {
+  @apply border-b border-border px-1 py-1.5;
+}
+
+.extremes th {
+  @apply font-medium text-muted-foreground;
+}
+
+.extremes summary {
+  @apply cursor-pointer py-2 font-semibold text-primary;
+}
