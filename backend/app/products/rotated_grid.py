@@ -131,6 +131,18 @@ def resample_to_mercator(
     return grid, bounds
 
 
+def project_rgba(
+    pixels: np.ndarray, spec: RotatedGridSpec, *, width: int, outside: np.ndarray
+) -> np.ndarray:
+    """Copy each nearest source pixel as one four-byte unit without changing its bytes."""
+    if pixels.shape != (spec.nj, spec.ni, 4) or pixels.dtype != np.uint8:
+        raise ValueError("Expected RGBA pixels on the source grid.")
+    indices, _ = _mercator_indices(spec, width)
+    packed = pixels.view(np.uint32).reshape(-1)[indices]
+    packed[indices < 0] = outside.view(np.uint32).item()
+    return packed.view(np.uint8).reshape(*indices.shape, 4)
+
+
 @lru_cache(maxsize=1)
 def _mercator_indices(
     spec: RotatedGridSpec, width: int

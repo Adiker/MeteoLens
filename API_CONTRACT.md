@@ -734,7 +734,9 @@ Application failures return JSON under `detail.error.code`. Treat 404
 `not_found`, 409 `ambiguous_warning`, and 422 `invalid_report` or
 `report_limit` as requests to change the selection. A 503 may report
 `cache_empty`, `cache_invalid`, `history_unavailable`, `report_failed` or
-`report_busy`. Only one PDF worker runs per API process. There is no queue.
+`report_busy`. One PDF slot is available per API process.
+The admitted request can yield to active reads, renders and analysis for
+up to 500 ms before starting work. A second request is rejected immediately.
 Honor `Retry-After: 1` on busy responses. An 8-second worker timeout gives
 504 `report_timeout`. Disconnects stop the worker and may log 499. Production
 nginx can return 429 before the application, without a JSON body.
@@ -922,3 +924,75 @@ Empty-state codes for collection responses:
 - `no_matching_records`,
 - `no_observations`,
 - `no_location_data`.
+
+## Daily extremes and seasonal comparisons (Stage 27)
+
+`GET /api/v1/extremes` reads a single snapshot of the local SQLite archive.
+No live fallback, external fetch, authentication token or remote data selector
+is involved. A call from the local deployment can use the following query.
+
+```http
+GET /api/v1/extremes?station_ids=synop:12330,synop:12418,synop:12230&metric=precipitation_sum&start=2021-06-01&end=2021-06-30&compare_start=2020-06-01&reference_start=2011&reference_end=2020&threshold=10&direction=gte&percentile=95&limit=10
+```
+
+| Query field | Contract |
+| --- | --- |
+| `station_ids` | 1–4 distinct comma-separated IDs from one family. SYNOP uses `synop:` + five digits or `synop-archive:` + nine digits. CODZ uses `hydro:` + nine digits. |
+| `metric` | SYNOP `precipitation_sum`, `max_temperature`, `min_temperature`, `temperature`, `ground_min_temperature`. CODZ `water_level`, `flow`, `water_temperature`. The server fixes the unit and raw field. |
+| `start`, `end` | Required inclusive source dates in YYYY-MM-DD, 1900–2100. Maximum 366 days, ending before the first anniversary (March 1 for February 29). |
+| `compare_start` | Optional second start. The server derives the inclusive end for equal length. The same date limits apply to both windows. |
+| `reference_start`, `reference_end` | Required years, inclusive. 1–30 consecutive start years between 1900 and 2100. The last season must end by 2100. |
+| `threshold` | Required finite value between −1,000,000 and 1,000,000 in the named unit. Precipitation thresholds must be nonnegative. |
+| `direction` | `gte` (default) gives descending ranks and ≥. `lte` gives ascending ranks and ≤. |
+| `percentile`, `limit` | Optional percentile in [0,100], default 95. Integer list limit 1–30, default 10 per ranking and per spell list. |
+
+The typed `ExtremesResponse` contains the resolved query, generation time,
+source field and unit, archive family, origin, resolution, algorithm,
+attribution, processed notice, warning disclaimer and synthetic flag.
+The query echoes station IDs as an ordered array. Each station reports
+`target`, optional `comparison`, `sources` and `excluded`. The last counts
+rejected archive records across the **union** of the requested windows and
+their reference seasons. Absent dates are reflected in coverage separately.
+
+- Each period includes every calendar date, nullable analytical `value`,
+  `source_value`, `source_missing`, raw field, quality, missing reason,
+  interpretation and zero-based `source_index` into that station's sources.
+  A missing row has no source index. The source registry preserves source
+  code, historical name, import URL and run, retrieval time, mapping metadata
+  and available file validators. Full normalized observations remain available
+  through the station observation API. The day is a label with no measured
+  hour, so these results do not infer a live reporting delay.
+- See [the method and field matrix](docs/products/EXTREMES.md) for
+  `dry_days`, `wet_days`, sums, ranks, spells, seasonal coverage and
+  type 7 percentiles. Threshold frequencies use observed days only. A
+  missing reference yields null statistics with `reference.reason`.
+  `overlaps_reference` marks overlap with the selected sample.
+- With no usable target or comparison rows the endpoint still returns 200
+  and `empty_state.code=no_daily_archive`. An empty station retains its own
+  dates and denominator. There is no live cache freshness to report.
+- Unknown, repeated, incompatible or invalid parameters return 422.
+  The raw query string is capped at 2,048 bytes (414). Row, metadata or
+  response limits, ambiguous duplicate markers or a mixture of synthetic
+  and ordinary sources fail closed with 422 `analysis_limit`. Database or
+  mapping unavailability can return 503 `archive_unavailable`. A second
+  simultaneous analysis gets 503 `query_busy` with `Retry-After: 1`.
+  Production nginx applies 10 analyses/minute/IP with burst 2.
+  All successful analysis responses are `no-store`.
+
+`GET /api/v1/extremes/context` returns the local approved PRG voivodeship
+FeatureCollection and SYNOP station points with IDs and labels, dataset
+versions, missing dataset keys and attributions. Coordinates describe the
+reviewed station catalogue, independently of archive availability. Missing
+datasets give empty features. Existing map layers supply hydro positions.
+
+### Saving the analysis
+
+The UI serializes the received result without a second query. JSON preserves
+the complete response. UTF-8 CSV uses CRLF and comma separation. Metadata
+rows start with `# report`, `# station`, `# source` or `# period`. Parse
+their second CSV field as JSON to recover the query, algorithm, sources,
+reference seasons, coverage, rankings and episodes. The subsequent rectangular
+table contains one row per station, period and expected day. A blank value
+is null, a numeric 0 is an observed zero. String cells are quoted and
+formula-like strings get a protective apostrophe. The existing raw station
+CSV/JSON endpoints and column meanings are unchanged.

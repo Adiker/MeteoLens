@@ -459,3 +459,16 @@ def test_render_writes_metadata_sidecar(tmp_path) -> None:
     metadata = json.loads(sidecar.read_text(encoding="utf-8"))
     assert metadata["frame_time"] == "2026-07-06T00:00:00+00:00"
     assert metadata["bounds"][0] == pytest.approx(10.963, abs=0.01)
+
+
+@pytest.mark.parametrize("width", [120, 700, 1100])
+def test_nearest_palette_matches_full_output_interpolation(width):
+    values = _full_grid_values() - 100
+    values[::3, ::7] = np.nan
+    values[::9, ::5] = np.inf
+    values[::11, ::6] = -np.inf
+    values[::13, ::4] = 15.25
+    grid, _ = resample_to_mercator(values, COSMO_GRID, width=width)
+    expected = rendering._apply_palette(grid, rendering.T2M.palette)
+    actual = rendering._project_palette(values, grid, COSMO_GRID, rendering.T2M.palette)
+    assert actual.tobytes() == expected.tobytes()

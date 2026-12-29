@@ -239,7 +239,7 @@ describe("MapShell", () => {
     await renderMapShell();
     const fakeMap = mapMocks.instances[mapMocks.instances.length - 1];
     expect(fakeMap).toBeDefined();
-    fakeMap!.fire("load");
+    fakeMap!.fire("style.load");
 
     await waitFor(() => {
       const features = (fakeMap!.sourceData.get("warnings") ?? []) as Array<{ id?: string }>;
@@ -289,7 +289,7 @@ describe("MapShell", () => {
 
     await renderMapShell();
     const fakeMap = mapMocks.instances[mapMocks.instances.length - 1];
-    fakeMap!.fire("load");
+    fakeMap!.fire("style.load");
 
     // The warnings source stays empty and the fill layer is hidden; the warning
     // itself is only presented in the ControlPanel list (see ControlPanel tests).
@@ -420,7 +420,7 @@ describe("MapShell", () => {
 
     await renderMapShell();
     const fakeMap = mapMocks.instances[mapMocks.instances.length - 1];
-    fakeMap!.fire("load");
+    fakeMap!.fire("style.load");
 
     await waitFor(() => {
       const calls = fakeMap!.updateImageCalls.filter((call) => call.id === "product-render");
@@ -455,7 +455,7 @@ describe("MapShell", () => {
     })));
     const ui = await renderMapShell();
     const map = mapMocks.instances[mapMocks.instances.length - 1]!;
-    map.fire("load");
+    map.fire("style.load");
     expect(await ui.findByText(/hydro – dane nieaktualne/)).toBeVisible();
     await waitFor(() => expect(map.sourceData.get("stations")).toEqual([{
       ...feature, properties: { id: "hydro:1", station_type: "hydro" },

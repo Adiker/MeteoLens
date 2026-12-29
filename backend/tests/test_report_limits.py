@@ -139,3 +139,83 @@ def test_oversize_worker_output_is_never_delivered(monkeypatch):
     response = TestClient(create_app()).get(BASE + "freshness.pdf")
     assert response.status_code == 422
     assert response.json()["detail"]["error"]["code"] == "report_limit"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/v1/busy", "/api/v1/test/render/hold"])
+async def test_pdf_yields_without_a_worker_and_cancellation_releases_slot(path, monkeypatch):
+    app = create_app()
+    running, finish, spawned = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    @app.get(path)
+    async def hold():
+        running.set()
+        await finish.wait()
+        return {}
+
+    async def render(*args):
+        spawned.set()
+        return b"%PDF-test"
+
+    monkeypatch.setattr("app.api.reports.run_report", render)
+    url = BASE + "freshness.pdf"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client, asyncio.timeout(3):
+        foreground = asyncio.create_task(client.get(path))
+        await running.wait()
+        assert not app.state.interactive_idle.is_set()
+        queued = asyncio.create_task(client.get(url))
+        await asyncio.sleep(0)
+        busy = await client.get(url)
+        assert busy.status_code == 503 and busy.headers["Retry-After"] == "1"
+        assert not spawned.is_set()
+        queued.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await queued
+        assert not spawned.is_set()
+        retry = asyncio.create_task(client.get(url))
+        await asyncio.sleep(0)
+        assert not spawned.is_set()
+        finish.set()
+        assert (await foreground).status_code == 200
+        assert (await retry).content == b"%PDF-test"
+        assert app.state.interactive_idle.is_set()
+
+
+@pytest.mark.asyncio
+async def test_continuous_analysis_cannot_starve_report(monkeypatch):
+    from threading import Event
+
+    from tests.test_extremes_api import QUERY, URL
+
+    app = create_app()
+    entered, release = Event(), Event()
+
+    def analysis(*args):
+        from app.services.extreme_series import AnalysisLimit
+
+        entered.set()
+        assert release.wait(3)
+        raise AnalysisLimit
+
+    async def render(*args):
+        assert not release.is_set()
+        return b"%PDF-test"
+
+    monkeypatch.setattr("app.api.extremes.analyze", analysis)
+    monkeypatch.setattr("app.api.reports.run_report", render)
+    monkeypatch.setattr("app.main.PDF_YIELD_SECONDS", 0.05)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client, asyncio.timeout(2):
+        active = asyncio.create_task(client.get(URL, params=QUERY))
+        try:
+            assert await asyncio.to_thread(entered.wait, 1)
+            report = asyncio.create_task(client.get(BASE + "freshness.pdf"))
+            await asyncio.sleep(0.01)
+            assert not report.done()
+            assert (await report).content == b"%PDF-test"
+        finally:
+            release.set()
+            assert (await active).status_code == 422

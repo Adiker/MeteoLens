@@ -1,4 +1,4 @@
-import { Crosshair, Gauge, Keyboard, Monitor, Moon, PanelLeft, SunMedium, Telescope } from "lucide-react";
+import { ChartNoAxesCombined, Crosshair, Gauge, Keyboard, Monitor, Moon, PanelLeft, SunMedium, Telescope } from "lucide-react";
 import { useState } from "react";
 
 import { flyTo } from "../lib/mapBus";
@@ -29,6 +29,8 @@ export function HeaderBar() {
   const setUserLocation = useAppStore((state) => state.setUserLocation);
   const togglePowerPanel = useAppStore((state) => state.togglePowerPanel);
   const powerPanelOpen = useAppStore((state) => state.powerPanelOpen);
+  const exploring = useAppStore((s) => Boolean(s.extremes));
+  const setExtremes = useAppStore((s) => s.setExtremes);
   const [locating, setLocating] = useState(false);
   const ThemeIcon = THEME_ICON[theme];
 
@@ -54,36 +56,57 @@ export function HeaderBar() {
   };
 
   return (
-    <header className="flex min-h-14 items-center gap-3 border-b border-border bg-card px-3 sm:px-4">
+    <header className="flex min-h-14 items-center gap-1 border-b border-border bg-card px-2 sm:gap-3 sm:px-4">
       <button
         type="button"
-        className={cn(iconButtonClass, "lg:hidden")}
+        className={cn(iconButtonClass, "lg:hidden", exploring && "hidden")}
         aria-label="Pokaż/ukryj panel warstw"
         onClick={toggleControlPanel}
       >
         <PanelLeft aria-hidden className="size-4" />
       </button>
 
-      <div className="hidden sm:block">
+      <div className={exploring ? "block" : "hidden sm:block"}>
         <h1 className="text-base font-semibold leading-none">MeteoLens</h1>
-        <p className="text-xs text-muted-foreground">Panel pogodowo-hydrologiczny IMGW-PIB</p>
+        <p className="hidden text-xs text-muted-foreground lg:block">Panel pogodowo-hydrologiczny IMGW-PIB</p>
       </div>
 
       <div className="flex min-w-0 flex-1 justify-center">
-        <SearchBox />
+        {!exploring && <SearchBox />}
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1 sm:gap-2">
         <button
+          id="toggle-extremes"
           type="button"
-          className={iconButtonClass}
-          aria-label="Pokaż dane dla mojej lokalizacji"
-          aria-busy={locating}
-          onClick={onLocate}
+          className={cn(iconButtonClass, "w-auto gap-1 px-2 text-sm font-medium", exploring && "border-primary text-primary")}
+          aria-label="Ekstrema"
+          aria-expanded={exploring}
+          title="Ekstrema i klimat"
+          onClick={() => {
+            const selected = useAppStore.getState().selection;
+            const family = selected?.kind === "station" && selected.id.startsWith("hydro:")
+              ? "hydro" : "synop";
+            setExtremes(exploring ? null : { family, labels: [] });
+          }}
         >
-          <Crosshair aria-hidden className={cn("size-4", locating && "animate-pulse")} />
+          <ChartNoAxesCombined aria-hidden className="size-4" />
+          <span className={exploring ? "inline" : "hidden sm:inline"}>Ekstrema</span>
         </button>
-        <ExportMenu />
+        {!exploring && (
+          <>
+            <button
+              type="button"
+              className={iconButtonClass}
+              aria-label="Pokaż dane dla mojej lokalizacji"
+              aria-busy={locating}
+              onClick={onLocate}
+            >
+              <Crosshair aria-hidden className={cn("size-4", locating && "animate-pulse")} />
+            </button>
+            <ExportMenu />
+          </>
+        )}
         <button
           type="button"
           className={cn(iconButtonClass, mode === "expert" && "border-primary text-primary")}
@@ -94,7 +117,7 @@ export function HeaderBar() {
         >
           <Telescope aria-hidden className="size-4" />
         </button>
-        {mode === "expert" && (
+        {mode === "expert" && !exploring && (
           <button
             type="button"
             className={cn(iconButtonClass, powerPanelOpen && "border-primary text-primary")}
@@ -116,7 +139,7 @@ export function HeaderBar() {
         </button>
         <button
           type="button"
-          className={cn(iconButtonClass, "hidden sm:inline-flex")}
+          className={cn(iconButtonClass, exploring ? "hidden" : "hidden sm:inline-flex")}
           aria-label="Skróty klawiszowe"
           onClick={() => setShortcutHelpOpen(true)}
         >

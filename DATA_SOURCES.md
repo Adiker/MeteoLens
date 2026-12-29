@@ -382,3 +382,32 @@ Stage 9 source research must document candidate datasets with:
 No unofficial or legally unclear geometry dataset should be treated as an
 implemented source. If a warning area or station cannot be resolved to reviewed
 geometry, API and UI metadata must show the missing mapping explicitly.
+
+## Daily analysis boundary (Stage 27)
+
+The [explorer](docs/products/EXTREMES.md) is a read-only consumer of
+the two existing daily import families. It checks exact station identity,
+source, daily archive kind, resolution, field, unit and day marker before
+using a value. No additional service or importer is required.
+
+For **SMDB/WSMDB only**, status 9 indicates no phenomenon. The importer
+keeps a blank SMDB as `value=null`, `missing=false`, `raw_field=SMDB/WSMDB:9`.
+The analytical series interprets precisely this representation without a
+missing reason as 0 mm and marks `interpretation=no_precipitation`.
+A plain numeric 0 with a blank flag is a measured zero. A numeric value
+paired with status 9 is excluded as contradictory. Status 8, unrecognized
+flags and nulls in other fields cannot create dry days. A blank SMDB with
+no status is missing. On fresh imports malformed nonblank or nonfinite
+status-9 SMDB text gets `quality_status=invalid_source_value` and cannot
+be interpreted as dry. Older rows normalized to null may have lost this
+distinction. Check the original file and re-import an affected slice when
+its integrity is in doubt. The raw history never substitutes zero.
+
+SYNOP and CODZ dates are taken directly from source calendar fields.
+The UTC midnight identifies the date. It gives neither the exact time
+nor the civil bounds of a precipitation accumulation. WMO OSCAR/Surface
+point locations provide current geographical context only. The reviewed
+mapping matches Poznań-Ławica NSP `352160330` to `synop:12330`,
+Leszno `351160418` to `synop:12418`, and Piła `353160230` to `synop:12230`.
+The [IMGW-PIB article](https://obserwator.imgw.pl/2021/12/07/miejskie-powodzie-winny-klimat-czy-czlowiek/)
+is event context only. It supplies no archive rows to the application.

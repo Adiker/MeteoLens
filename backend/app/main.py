@@ -4,6 +4,7 @@ import re
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from threading import Event
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
@@ -12,6 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.extremes import router as extremes_router
 from app.api.health import router as health_router
 from app.api.reports import router as report_router
 from app.api.v1 import router as v1_router
@@ -26,6 +28,7 @@ from app.products.refresh import refresh_product_details
 from app.services.observation_history import prune_history
 
 logger = logging.getLogger(__name__)
+PDF_YIELD_SECONDS = 0.5
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
@@ -113,9 +116,18 @@ def create_app() -> FastAPI:
     reads = asyncio.Semaphore(4)
     renders = asyncio.Semaphore(4)
     reports = asyncio.Semaphore(1)
+    analyses = asyncio.Semaphore(1)
+    idle = app.state.interactive_idle = Event()
+    idle.set()
+    # Reads and renders take precedence over analysis. The PDF process
+    # is the last to start when several CPU-heavy requests arrive together.
+    pdf_ready = asyncio.Event()
+    pdf_ready.set()
+    foreground = 0
 
     @app.middleware("http")
     async def request_observability(request: Request, call_next):
+        nonlocal foreground
         supplied = request.headers.get("X-Request-ID", "")
         request_id = supplied if _REQUEST_ID.fullmatch(supplied) else str(uuid4())
         token = set_request_id(request_id)
@@ -130,7 +142,7 @@ def create_app() -> FastAPI:
                     ) != len(request.query_params):
                         response = _bad_report_query()
                         return response
-                    # No queue. Never tie up the read pool waiting on a PDF.
+                    # Only the admitted report may wait. Reject further reports.
                     gate = reports
                     if gate.locked():
                         response = JSONResponse(
@@ -146,7 +158,25 @@ def create_app() -> FastAPI:
                             },
                         )
                         return response
+                elif request.url.path == "/api/v1/extremes":
+                    gate = analyses
+                    if len(request.scope["query_string"]) > 2048:
+                        response = JSONResponse(
+                            status_code=414,
+                            headers={"Cache-Control": "no-store"},
+                            content={
+                                "detail": {
+                                    "error": {
+                                        "code": "query_too_long",
+                                        "message": "Zbyt długie zapytanie.",
+                                    }
+                                }
+                            },
+                        )
+                        return response
                 try:
+                    if gate is analyses and gate.locked():
+                        raise TimeoutError
                     async with asyncio.timeout(1):
                         await gate.acquire()
                 except TimeoutError:
@@ -164,7 +194,21 @@ def create_app() -> FastAPI:
                         },
                     )
                 else:
+                    if gate is not reports:
+                        pdf_ready.clear()
+                    if gate in (reads, renders):
+                        foreground += 1
+                        idle.clear()
                     try:
+                        if gate is reports:
+                            # Yield once to already runnable requests. This holds
+                            # only the PDF slot, no worker, DB snapshot or child.
+                            await asyncio.sleep(0)
+                            try:
+                                async with asyncio.timeout(PDF_YIELD_SECONDS):
+                                    await pdf_ready.wait()
+                            except TimeoutError:
+                                pass  # Sustained traffic must not starve a PDF.
                         metrics.query_wait.labels(result="ok").observe(
                             time.perf_counter() - started
                         )
@@ -172,6 +216,12 @@ def create_app() -> FastAPI:
                             response = await call_next(request)
                     finally:
                         gate.release()
+                        if gate in (reads, renders):
+                            foreground -= 1
+                            if not foreground:
+                                idle.set()
+                        if not foreground and not analyses.locked():
+                            pdf_ready.set()
                 response.headers.setdefault("Cache-Control", "no-store")
             else:
                 response = await call_next(request)
@@ -232,6 +282,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(v1_router)
     app.include_router(report_router)
+    app.include_router(extremes_router)
     return app
 
 

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 
+import type { ExtremesLayer } from "../map/extremes";
 import type { WarningChangeKind } from "../api/client";
 import { DEFAULT_ACTIVE_LAYERS, type LayerKey } from "../lib/layers";
 import { initialTheme } from "../lib/theme";
@@ -84,6 +85,8 @@ export interface AppState {
   mapView: MapView;
   userLocation: { lat: number; lon: number } | null;
   controlPanelOpen: boolean;
+  extremes: ExtremesLayer | null;
+  setExtremes: (extremes: ExtremesLayer | null) => void;
   shortcutHelpOpen: boolean;
   timeline: TimelineState;
   powerPanelOpen: boolean;
@@ -188,6 +191,8 @@ export const useAppStore = create<AppState>((set) => ({
   mapView: POLAND_VIEW,
   userLocation: null,
   controlPanelOpen: true,
+  extremes: null,
+  setExtremes: (extremes) => set({ extremes }),
   shortcutHelpOpen: false,
   timeline: DEFAULT_TIMELINE,
   powerPanelOpen: false,

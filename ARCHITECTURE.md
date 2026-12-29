@@ -513,7 +513,11 @@ state, and per-layer feature/record/missing-geometry counts.
 
 The frontend freezes the selection when opening a native dialog. MapLibre
 supplies current bounds on demand. Only typed query fields reach FastAPI.
-A separate one-slot gate rejects concurrent requests immediately. A worker
+A separate one-slot gate rejects concurrent reports immediately. The
+admitted request yields one event loop turn, then waits for ongoing reads,
+renders and analysis to finish creating responses, up to 500 ms. This
+wait holds only its PDF slot. It cannot preempt an already running child.
+The worker deadline is unchanged and starts after dispatch. A worker
 process per download allows hard cancellation and isolates the renderer and
 its font registry from the API loop. The API sends JSON on stdin containing
 server-owned paths, the validated selection and one UTC clock value. It
@@ -741,6 +745,47 @@ for workloads and executable thresholds.
 - The browser shares one active-layer query. MapLibre receives only marker
   geometry, ID and station type after filtering. Full data stays in the client
   and API. MapLibre loads initially. ECharts and expert tools load on demand.
+
+## Stage 27 daily archive analysis
+
+The [extremes API](API_CONTRACT.md#daily-extremes-and-seasonal-comparisons-stage-27)
+has its own router and a synchronous worker. It does not start a backfill,
+fetch live observations, call a network service or depend on report generation.
+
+1. `app/services/extreme_models.py` validates one metric, one to four
+   compatible station IDs and at most two equal-length periods of up to
+   366 dates each. A reference covers up to 30 starting years.
+2. `extreme_series.py` takes a single SQLite read snapshot across the
+   stations. It merges overlapping and adjacent calendar ranges, binds
+   half-open time bounds and streams indexed rows for each station.
+   The post-migration partial index `idx_obs_archive_station_metric_time`
+   covers station, metric and time for `archive_import` only. The existing
+   unique key still handles replay. Ambiguous second markers for a day
+   stop analysis. There is no result cache. The reviewed SYNOP identity
+   mapping is memoized for the process lifetime.
+3. Each station admits at most 13,000 candidate rows and 512 distinct
+   source entries. Selected text fields are capped at 1,024 characters
+   each. Daily details are retained for the selected windows. References
+   use date/value pairs and return seasonal summaries. The service does
+   not infer data for absent days. See the [method](docs/products/EXTREMES.md)
+   for validity checks, dry days and statistical conventions.
+4. `extreme_statistics.py` computes the summaries and `extremes.py`
+   attaches source references and coverage. The worker encodes the
+   response inside its admission slot and rejects JSON over 2 MiB.
+   No file or URL from the request is dereferenced.
+5. The lazy-loaded React panel reuses MapShell. A separate context GET
+   supplies local station geometry and boundaries. Current hydro map
+   features provide positions by exact ID only. The daily date selection,
+   ranking, chart and exports reuse one analysis response. Client abort
+   drops obsolete work in the browser. An admitted server calculation
+   may finish after disconnection.
+
+The process reserves one analysis slot independent of Stage 25's read
+and render semaphores. It rejects an occupied slot immediately. A worker
+checks for active reads and renders before entering SQLite and periodically
+during iteration, yielding up to 250 ms total. A pause inside the snapshot
+can delay writes. See [deployment considerations](DEPLOYMENT.md#stage-27-archive-analysis)
+and the [measured budget failures](docs/release/STAGE_27_PERFORMANCE.md).
 
 ## Extension Points
 

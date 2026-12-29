@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 
+import { focusExtremesToggle } from "../map/extremes";
 import { LAYERS } from "../lib/layers";
 import { useAppStore } from "../store/appStore";
 
@@ -28,6 +29,15 @@ export function useKeyboardShortcuts(): void {
       // while the focused submit button becomes disabled during a download.
       if (document.querySelector("dialog[open]")) return;
       const store = useAppStore.getState();
+
+      if (store.extremes) {
+        if (event.key === "Escape") {
+          store.setExtremes(null);
+          focusExtremesToggle();
+        }
+        // Layer and timeline controls are hidden in the archive view.
+        return;
+      }
 
       // Escape works everywhere: close help, then clear selection.
       if (event.key === "Escape") {

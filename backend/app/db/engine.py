@@ -202,6 +202,11 @@ CREATE TABLE IF NOT EXISTS warning_events (
 
 POST_MIGRATION_STATEMENTS = (
     """
+    CREATE INDEX IF NOT EXISTS idx_obs_archive_station_metric_time
+        ON observation_history(station_id, metric, observed_at)
+        WHERE origin = 'archive_import'
+    """,
+    """
     CREATE INDEX IF NOT EXISTS idx_obs_station_time
         ON observation_history(station_id, observed_at DESC, metric)
     """,
