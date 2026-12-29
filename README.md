@@ -29,11 +29,69 @@ reviewed Stage 22 hydro basin geometry, and bounded Stage 23 daily CODZ
 hydrological archive backfill, plus Stage 24 prospective warning history and
 change timeline) are implemented. Stage 25 adds measured performance limits,
 source isolation and visible stale-data notices. Stage 26 adds five
-[printable reports](#pdf-weather-briefings) from local data. See
+[printable reports](#pdf-weather-briefings) from local data. Stage 27 adds an
+independent explorer of daily archives. See
 [TASKS.md](TASKS.md) for the full staged backlog.
 
 The working package name is `meteolens`. Possible future product names:
 PogodoScope, HydroMeteo Atlas, MeteoMapa PL.
+
+## Ekstrema i klimat (Stage 27)
+
+W pasku mapy wybierz **Ekstrema**, a potem **Poznań-Ławica · 22.06.2021**
+i **Analizuj**. Wynik pokazuje 22 czerwca na tle miesiąca. **Dzień**,
+**Miesiąc** i **Rok** przy wykresie zmieniają zakres wokół zaznaczonej daty.
+Kliknięcie słupka, dnia w kalendarzu, miejsca w rankingu lub początku epizodu
+aktualizuje datę na mapie. Na klawiaturze użyj strzałek suwaka lub kalendarza.
+Escape zamyka widok.
+
+1. Wybierz **Zmień parametry** i dodaj Leszno (`synop:12418`) i Piłę
+   (`synop:12230`) z mapy albo po identyfikatorze. Zachowaj dobową sumę
+   opadu i czerwiec 2021. Włącz **Porównaj okresy**, wybierz 1 czerwca 2020
+   jako drugi początek i ponownie uruchom analizę.
+2. Wybierz wiersz stacji i okresu. Sprawdź wskazaną dobę, jednostkę,
+   liczbę dni z danymi, zakres, braki i źródło. Znacznik oznacza położenie
+   znanej stacji. Nie gwarantuje dostępności serii. Suma dotyczy wyłącznie
+   obserwowanych dni. Nie porównuj bezpośrednio sum o różnym pokryciu.
+3. Próg jest edytowalny. Dla temperatury wybierz maksimum lub minimum
+   dobowe i kierunek. Epizody to kolejne dni spełniające warunek użytkownika.
+   Dla hydrologii wybierz stację `hydro:<PSKDSZS>`. Stan wody odnosi się
+   do lokalnego zera wodowskazu.
+4. **Pokrycie sezonów** pokazuje, z jakich lat pochodzi odniesienie.
+   Anomalia średniej wymaga pięciu sezonów z pokryciem ≥90% każdy oraz
+   pokrycia ≥90% całej bazy i badanego okresu. To porównanie opisowe.
+   **CSV** i **JSON** pobierają tę samą analizę wszystkich stacji, łącznie
+   z brakami, źródłami, progami i opisem obliczeń.
+
+**Rzeczywiste dane.** Eksplorator czyta tylko lokalne importy. Administrator
+może użyć istniejącego [importu dziennego](API_CONTRACT.md) na własnym
+serwerze. Dla Ławicy obowiązuje zweryfikowane połączenie NSP `352160330`
+z `synop:12330`. Po autoryzacji administrator zleca
+`POST /api/v1/archive/backfill/synop-daily?from=2021-06-01&to=2021-06-30`
+z nagłówkiem `X-MeteoLens-Admin-Token` poza przeglądarką i sprawdza wynik
+oraz ostrzeżenia importera. Trzeba osobno zapewnić pozostałe zakresy, np.
+czerwce lat 2011–2020 dla bazy. Uwzględnij limity plików i dni, w tym
+liczbę rocznych ZIP-ów stacyjnych. Jeśli brakuje plików, stacja pozostanie
+bez wyniku. Przy braku pomiarów sprawdź identyfikator, zakres i rodzinę
+archiwum, a także status importu. Samo odświeżenie bieżących pomiarów
+nie wypełnia historii dobowej.
+
+[Opis zdarzenia IMGW-PIB](https://obserwator.imgw.pl/2021/12/07/miejskie-powodzie-winny-klimat-czy-czlowiek/)
+podaje 79,4 mm dla Ławicy i 136,9 mm dla stacji opadowej w Gruszczynie.
+To kontekst, bez weryfikacji wiersza SMDB. Aplikacja nie podstawia tych liczb,
+nie przypisuje Gruszczynowi serii SYNOP i nie ustala rekordu miasta.
+Znacznik północy UTC identyfikuje dobę źródłową. Z sumy dobowej nie wynikają
+godziny akumulacji ani natężenie deszczu.
+
+**Próba offline.** Po instalacji zależności i Chromium wykonaj w `frontend`
+polecenie `npm run test:e2e -- extremes.spec.ts`. Test używa działających
+FastAPI i Vite oraz wymyślonych, oznaczonych wartości z syntetycznych
+ZIP-ów w nowej bazie testowej. Scenariusz obejmuje też stację bez danych.
+[Metody i macierz pól](docs/products/EXTREMES.md) ·
+[Wydajność i przekroczone budżety](docs/release/STAGE_27_PERFORMANCE.md).
+
+Źródło danych rzeczywistych: IMGW-PIB. Dane IMGW-PIB zostały przetworzone
+przez MeteoLens. Aplikacja nie jest oficjalnym źródłem ostrzeżeń.
 
 ## Data freshness and response time
 

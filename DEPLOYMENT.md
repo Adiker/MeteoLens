@@ -350,3 +350,26 @@ Stage 25 budgets at full concurrent read and render load. Keep headroom for
 the child, geometry and product rendering. Recheck on target hardware before
 raising throughput. The [QA guide](docs/power-user/PDF_EXPORT_PLAN.md)
 includes offline checks that need no production credentials.
+
+## Stage 27 archive analysis
+
+On startup the existing transactional migration creates a partial index
+over archive history. Allow disk space and time for the initial build.
+Restart workers after replacing reviewed station mappings. The explorer
+only reads data imported through the existing operator workflow. Keep
+admin credentials outside the browser. Never seed a real database with
+the synthetic E2E dataset.
+
+The production nginx configuration limits the exact analysis route to
+10 requests per minute per IP with a burst of two. Direct API access skips
+that proxy control. Each backend process accepts one analysis at a time
+and returns HTTP 503 with a one-second retry hint when busy. The query
+limit is 2,048 bytes. The analysis gate does not coordinate multiple
+processes. Monitor history and import latency alongside analysis latency,
+busy responses and memory. A read snapshot may briefly delay writers.
+
+The [offline measurements](docs/release/STAGE_27_PERFORMANCE.md) exceeded
+several Stage 25 limits including simultaneous history latency. Verify
+the combined workload, index creation and proxy controls on the intended
+deployment before deciding capacity. These tests confer no production
+approval.

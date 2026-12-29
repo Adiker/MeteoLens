@@ -1014,3 +1014,44 @@ used fixtures without running hosted CI. The
 [load report](docs/release/STAGE_26_PERFORMANCE.md) records the full-load
 budget breaches. Remaining limits include metadata-only raster frames,
 current warnings only and untagged PDF output.
+
+## Stage 27 - Historical Extremes & Climatology Explorer
+
+The standalone implementation started on
+Stage 25 at `ccc8b3a693ae3c90f1a93db90d9028edbbbde602`.
+
+- [x] Support eight daily SYNOP and CODZ fields with strict station,
+  resolution, unit and field checks on local imports.
+- [x] Compare up to four stations and two equal-length periods. Document
+  counts, ties, absolute user thresholds, episodes, type 7 percentiles,
+  reference seasons, leap days, missing dates and anomaly eligibility.
+- [x] Preserve raw blank SMDB status 9 and recognize it as dry only
+  in daily precipitation analysis. Verify the full SYNOP backfill through
+  SQLite and the API with 12 mm, zero, blank status 9 and blank status 8.
+- [x] Add the map-first **Ekstrema** entry, period/station table, chart,
+  calendar, ranking, episodes, seasonal coverage and source details.
+  Include a June 22, 2021 Ławica shortcut without embedding observations.
+- [x] Export the same snapshot to JSON and CSV with source and quality
+  metadata, method, attribution, coverage and limitations.
+- [x] Bound request and response sizes, SQL ranges and concurrent analyses.
+  Test migration, query plans, admission, invalid input and recovery.
+- [x] Exercise desktop, keyboard and dark mobile layouts with local FastAPI,
+  Vite, SQLite and synthetic ZIPs. Include Leszno with partial coverage,
+  Piła without observations, a temperature episode and CODZ flow.
+- [x] Document [methods](docs/products/EXTREMES.md), [usage](README.md#ekstrema-i-klimat-stage-27),
+  API, sources, attribution, UI, deployment and architecture.
+- [x] Measure before and after with the unchanged Stage 25 checks and
+  a concurrent analysis/read probe. See the [full report](docs/release/STAGE_27_PERFORMANCE.md).
+- [ ] Meet the Stage 25 performance budgets. They failed on both revisions
+  here. On Stage 27 simultaneous history p95 reached 113.83 ms against
+  110 ms. Recheck under representative deployment load before rollout.
+
+Standalone verification passed 344 backend tests, 111 frontend tests and
+eight Chromium E2E tests. Ruff, ESLint, the app and SDK TypeScript checks,
+OpenAPI metadata regeneration and the production frontend build passed.
+The E2E tests require actual rendered map features in addition to marker
+text. They use the browser to download the CSV and JSON archive analysis.
+
+The offline scope excludes live data acquisition, official climate normals,
+subdaily rainfall intensity, inferred daily extrema from snapshots and
+historical position reconstruction. No production validation was performed.
