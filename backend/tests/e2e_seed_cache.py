@@ -9,17 +9,24 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from app.core.config import get_settings
+from app.db.engine import database_path_from_url
 from app.imgw.cache import SourceCache
 from app.imgw.parsers import parse_source
 from app.normalization.models import SourceMetadata, Warning
 from app.services.warning_history import persist_warning_snapshot
+from tests.extremes_fixture import STATIONS, seed_extremes
 from tests.test_parsers import load_fixture
 
 SOURCE_KEYS = ("synop", "hydro", "meteo", "warningsmeteo", "warningshydro")
 
 
 def seed(cache_dir: Path) -> None:
+    database = database_path_from_url(get_settings().database_url).resolve()
+    if database != (cache_dir / "meteolens.sqlite3").resolve() or database.exists():
+        raise ValueError("Use a fresh, dedicated E2E cache and SQLite database.")
     cache = SourceCache(cache_dir)
+    seed_extremes()
     retrieved_at = datetime.now(UTC)
     for source_key in SOURCE_KEYS:
         metadata = SourceMetadata(
@@ -28,6 +35,12 @@ def seed(cache_dir: Path) -> None:
             retrieved_at=retrieved_at,
         )
         raw_payload = load_fixture(source_key)
+        if source_key == "synop":
+            # Use reviewed geometry via the same stable identifiers as the daily ZIP.
+            raw_payload.extend(
+                {**raw_payload[0], "id_stacji": code, "stacja": f"{name} (synt.)"}
+                for _, code, name in STATIONS
+            )
         result = parse_source(source_key, raw_payload, metadata)
         cache.write_success(
             source_key=source_key,
