@@ -5,12 +5,15 @@ import asyncio
 import json
 import resource
 import time
+from collections import Counter
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from math import ceil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import fastapi.routing
 import httpx
 import pytest
 
@@ -65,31 +68,61 @@ def seed_archive():
         assert db.execute("SELECT count(*) FROM observation_history").fetchone()[0] == 34518
 
 
+timing = ContextVar("timing", default=None)
+
+
+def cpu():
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return time.process_time(), children.ru_utime + children.ru_stime
+
+
 async def measure(client, case, features, settings):
     normal = ["map", "history", "render"]
     first, second = {
         "history": (["history"], []),
         "normal": (normal, []),
+        "render": (["render"], []),
+        "reads": (normal[:2], []),
+        "pdf": (["pdf"], []),
+        "analysis": (["analysis"], []),
         "features-first": (features, normal),
         "reads-first": (normal, features),
     }[case]
     samples = {name: [] for name in first + second}
     png = render_cache_path(settings, PRODUCT, FRAME, "t2m")
 
+    observed = []
+    counts = Counter()
+
     async def request(name):
+        record = {"name": name}
+        token = timing.set(record)
         start = time.perf_counter()
-        response = await client.get(URLS[name])
+        try:
+            response = await client.get(URLS[name])
+        finally:
+            timing.reset(token)
         elapsed = 1000 * (time.perf_counter() - start)
-        response.raise_for_status()
+        record.update(status=response.status_code, elapsed=elapsed)
+        if i:
+            observed.append(record)
+            counts[response.status_code] += 1
         return name, elapsed, response
 
     for i in range(N + 1):
         png.unlink(missing_ok=True)
+        if i == 1:
+            started = time.perf_counter()
+            before = cpu()
         tasks = [asyncio.create_task(request(k)) for k in first]
         if second:
             await asyncio.sleep(0.01)
             tasks.extend(asyncio.create_task(request(k)) for k in second)
         for name, elapsed, response in await asyncio.gather(*tasks):
+            if not response.is_success:
+                if not i:
+                    response.raise_for_status()
+                continue
             if name == "history":
                 assert len(response.json()["observations"]) == 500
             if name == "pdf":
@@ -102,8 +135,23 @@ async def measure(client, case, features, settings):
             if i:
                 samples[name].append(elapsed)
 
-    p95 = {name: sorted(values)[ceil(0.95 * N) - 1] for name, values in samples.items()}
-    failed = [name for name, value in p95.items() if value > LIMITS[name]]
+    duration = time.perf_counter() - started
+    costs = [round(1000 * (a - b) / N, 2) for a, b in zip(cpu(), before, strict=True)]
+
+    def quantile(values, q):
+        return round(sorted(values)[ceil(q * len(values)) - 1], 3) if values else None
+
+    p95 = {name: quantile(v, 0.95) for name, v in samples.items()}
+    diagnostics = {
+        name: {
+            key: quantile([r.get(key, 0) for r in observed if r["name"] == name], 0.95)
+            for key in ["queue", "idle", "serialize", "worker", "worker_cpu"]
+        }
+        for name in samples
+    }
+    failed = [name for name, value in p95.items() if value is None or value > LIMITS[name]]
+    if counts[200] != N * len(samples):
+        failed.append("incomplete")
     who = (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)
     rss = [resource.getrusage(group).ru_maxrss / 1024 for group in who]
     if sum(rss) > 512:
@@ -113,7 +161,12 @@ async def measure(client, case, features, settings):
             dict(
                 case=case,
                 n=N,
-                p95={k: round(v, 2) for k, v in p95.items()},
+                statuses=dict(counts),
+                cpu_ms=costs,
+                rate=round(counts[200] / duration, 2),
+                timings=diagnostics,
+                p50={name: quantile(v, 0.5) for name, v in samples.items()},
+                p95={k: None if v is None else round(v, 2) for k, v in p95.items()},
                 rss=[round(v, 1) for v in rss],
                 failed=failed,
             )
@@ -123,7 +176,60 @@ async def measure(client, case, features, settings):
     return bool(failed)
 
 
-async def run(root, features):
+def instrument(application, mp):
+    import anyio.to_thread
+
+    from app.main import metrics
+
+    def timed(func, key):
+        def wrapped(*args, **kwargs):
+            row = timing.get()
+            start = time.perf_counter()
+            thread = time.thread_time()
+            try:
+                return func(*args, **kwargs)
+            finally:
+                if row is not None:
+                    row[key] = row.get(key, 0) + 1000 * (time.perf_counter() - start)
+                    row[key + "_cpu"] = row.get(key + "_cpu", 0) + 1000 * (
+                        time.thread_time() - thread
+                    )
+
+        return wrapped
+
+    idle = getattr(application.state, "interactive_idle", None)
+    if idle is not None:
+        mp.setattr(idle, "wait", timed(idle.wait, "idle"))
+    gate = metrics.query_wait.labels(result="ok")
+    observe = gate.observe
+
+    def record_queue(seconds):
+        row = timing.get()
+        if row is not None:
+            row["queue"] = seconds * 1000
+        observe(seconds)
+
+    mp.setattr(gate, "observe", record_queue)
+    original = anyio.to_thread.run_sync
+
+    async def dispatch(func, *args, **kwargs):
+        return await original(timed(func, "worker"), *args, **kwargs)
+
+    mp.setattr(anyio.to_thread, "run_sync", dispatch)
+    serialize = fastapi.routing.serialize_response
+
+    async def record_encoding(*args, **kwargs):
+        start = time.perf_counter()
+        response = await serialize(*args, **kwargs)
+        row = timing.get()
+        if row is not None:
+            row["serialize"] = 1000 * (time.perf_counter() - start)
+        return response
+
+    mp.setattr(fastapi.routing, "serialize_response", record_encoding)
+
+
+async def run(root, features, controls):
     settings = benchmark_settings(root)
     with (
         pytest.MonkeyPatch.context() as mp,
@@ -132,6 +238,7 @@ async def run(root, features):
     ):
         apply_test_settings(mp, settings)
         app = create_app()
+        instrument(app, mp)
         failed = False
         try:
             async with (
@@ -145,6 +252,8 @@ async def run(root, features):
                 cases = ["history", "normal"]
                 if features:
                     cases.extend(["features-first", "reads-first"])
+                if controls:
+                    cases.extend(["reads", "render", *features])
                 for case in cases:
                     failed |= await measure(client, case, features, settings)
         finally:
@@ -156,7 +265,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--pdf", action="store_true")
     parser.add_argument("--analysis", action="store_true")
+    parser.add_argument("--controls", action="store_true")
     args = parser.parse_args()
+    controls = vars(args).pop("controls")
     features = [k for k, enabled in vars(args).items() if enabled]
     with TemporaryDirectory() as folder:
-        raise SystemExit(int(asyncio.run(run(Path(folder), features))))
+        raise SystemExit(int(asyncio.run(run(Path(folder), features, controls))))
