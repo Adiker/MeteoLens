@@ -80,7 +80,7 @@ missing frame times. Use the existing PNG capture for the browser view.
 | 400 areas per detailed warning, 500 product files in a listing | Larger selections fail. |
 | 10 nearest stations, 25 warning summaries, 1,000 map markers, 25,000 map vertices | Summary totals or notices identify omitted details. Only whole rings are drawn. |
 | 16,000 characters per text field, 40 A4 pages, 2 MiB | No partial file on overflow. A row too tall for a page also fails. |
-| One child per backend process, no waiting queue | Concurrent downloads get 503. The parent waits up to 8 seconds for the child exchange. Linux applies 512 MiB address space and 6/7 seconds soft/hard CPU time. |
+| One PDF slot per backend process | Concurrent downloads get 503. The admitted request may wait up to 500 ms before dispatch. The parent waits up to 8 seconds for the child exchange. Linux applies 512 MiB address space and 6/7 seconds soft/hard CPU time. |
 
 Searchable text, language metadata and text equivalents improve readability.
 The output has no tagged structure tree or PDF/UA certification. Chart and

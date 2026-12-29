@@ -342,7 +342,9 @@ PDF slot and scheduler.
 
 The nginx report location limits clients to six requests/minute/IP with
 burst one, returns 429 on excess, disables disk buffering of responses and
-has a 12-second read timeout. The API admits one worker with no queue. A
+has a 12-second read timeout. The API reserves one PDF slot. The admitted
+request may yield for up to 500 ms before dispatch under concurrent API
+load. This time is included in the query wait metric and in user latency. A
 busy response is 503 with Retry-After. Linux bounds the worker address space
 at 512 MiB and CPU at 6/7 seconds. The parent stops a stalled exchange after
 8 seconds. Monitor HTTP status and latency for the five report routes and

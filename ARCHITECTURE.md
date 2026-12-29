@@ -513,7 +513,11 @@ state, and per-layer feature/record/missing-geometry counts.
 
 The frontend freezes the selection when opening a native dialog. MapLibre
 supplies current bounds on demand. Only typed query fields reach FastAPI.
-A separate one-slot gate rejects concurrent requests immediately. A worker
+A separate one-slot gate rejects concurrent reports immediately. The
+admitted request yields one event loop turn, then waits for ongoing reads,
+renders and analysis to finish creating responses, up to 500 ms. This
+wait holds only its PDF slot. It cannot preempt an already running child.
+The worker deadline is unchanged and starts after dispatch. A worker
 process per download allows hard cancellation and isolates the renderer and
 its font registry from the API loop. The API sends JSON on stdin containing
 server-owned paths, the validated selection and one UTC clock value. It
@@ -778,7 +782,7 @@ fetch live observations, call a network service or depend on report generation.
 
 The process reserves one analysis slot independent of Stage 25's read
 and render semaphores. It rejects an occupied slot immediately. A worker
-checks for interactive reads before entering SQLite and periodically
+checks for active reads and renders before entering SQLite and periodically
 during iteration, yielding up to 250 ms total. A pause inside the snapshot
 can delay writes. See [deployment considerations](DEPLOYMENT.md#stage-27-archive-analysis)
 and the [measured budget failures](docs/release/STAGE_27_PERFORMANCE.md).

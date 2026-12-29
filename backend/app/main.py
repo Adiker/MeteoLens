@@ -28,6 +28,7 @@ from app.products.refresh import refresh_product_details
 from app.services.observation_history import prune_history
 
 logger = logging.getLogger(__name__)
+PDF_YIELD_SECONDS = 0.5
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
@@ -118,11 +119,15 @@ def create_app() -> FastAPI:
     analyses = asyncio.Semaphore(1)
     idle = app.state.interactive_idle = Event()
     idle.set()
-    active_reads = 0
+    # Reads and renders take precedence over analysis. The PDF process
+    # is the last to start when several CPU-heavy requests arrive together.
+    pdf_ready = asyncio.Event()
+    pdf_ready.set()
+    foreground = 0
 
     @app.middleware("http")
     async def request_observability(request: Request, call_next):
-        nonlocal active_reads
+        nonlocal foreground
         supplied = request.headers.get("X-Request-ID", "")
         request_id = supplied if _REQUEST_ID.fullmatch(supplied) else str(uuid4())
         token = set_request_id(request_id)
@@ -137,7 +142,7 @@ def create_app() -> FastAPI:
                     ) != len(request.query_params):
                         response = _bad_report_query()
                         return response
-                    # No queue. Never tie up the read pool waiting on a PDF.
+                    # Only the admitted report may wait. Reject further reports.
                     gate = reports
                     if gate.locked():
                         response = JSONResponse(
@@ -189,21 +194,34 @@ def create_app() -> FastAPI:
                         },
                     )
                 else:
-                    if gate is reads:
-                        active_reads += 1
+                    if gate is not reports:
+                        pdf_ready.clear()
+                    if gate in (reads, renders):
+                        foreground += 1
                         idle.clear()
                     try:
+                        if gate is reports:
+                            # Yield once to already runnable requests. This holds
+                            # only the PDF slot, no worker, DB snapshot or child.
+                            await asyncio.sleep(0)
+                            try:
+                                async with asyncio.timeout(PDF_YIELD_SECONDS):
+                                    await pdf_ready.wait()
+                            except TimeoutError:
+                                pass  # Sustained traffic must not starve a PDF.
                         metrics.query_wait.labels(result="ok").observe(
                             time.perf_counter() - started
                         )
                         with metrics.active_queries.track_inprogress():
                             response = await call_next(request)
                     finally:
-                        if gate is reads:
-                            active_reads -= 1
-                            if not active_reads:
-                                idle.set()
                         gate.release()
+                        if gate in (reads, renders):
+                            foreground -= 1
+                            if not foreground:
+                                idle.set()
+                        if not foreground and not analyses.locked():
+                            pdf_ready.set()
                 response.headers.setdefault("Cache-Control", "no-store")
             else:
                 response = await call_next(request)

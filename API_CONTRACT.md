@@ -734,7 +734,9 @@ Application failures return JSON under `detail.error.code`. Treat 404
 `not_found`, 409 `ambiguous_warning`, and 422 `invalid_report` or
 `report_limit` as requests to change the selection. A 503 may report
 `cache_empty`, `cache_invalid`, `history_unavailable`, `report_failed` or
-`report_busy`. Only one PDF worker runs per API process. There is no queue.
+`report_busy`. One PDF slot is available per API process.
+The admitted request can yield to active reads, renders and analysis for
+up to 500 ms before starting work. A second request is rejected immediately.
 Honor `Retry-After: 1` on busy responses. An 8-second worker timeout gives
 504 `report_timeout`. Disconnects stop the worker and may log 499. Production
 nginx can return 429 before the application, without a JSON body.
