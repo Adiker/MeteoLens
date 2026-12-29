@@ -331,7 +331,10 @@ The HTTP histogram measures response creation and excludes download time.
 ### PDF worker capacity
 
 Rebuild the backend with the updated Python dependencies and packaged
-fonts. The server needs a file-backed SQLite database initialized by app
+fonts. The build stage compiles the [pinned Pillow fix](SECURITY.md#temporary-pillow-source-pin)
+and needs access to the upstream GitHub archive and Python package index.
+The runtime stage copies the virtual environment and uses JPEG and zlib
+without the compiler toolchain. The server needs a file-backed SQLite database initialized by app
 startup and permission to spawn a short-lived Python child. It does not
 require a display, system fonts, a writable report spool or network access
 for generation. Keep a single API process. Each process would add another

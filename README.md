@@ -216,6 +216,13 @@ The initial source set is documented in [DATA_SOURCES.md](DATA_SOURCES.md):
 
 ## Quick Start
 
+The backend currently builds [Pillow from a pinned upstream security
+fix](SECURITY.md#temporary-pillow-source-pin). Install the Python development
+headers, a C/C++ toolchain, JPEG and zlib headers before installing backend
+dependencies. On Debian or Ubuntu with system Python use
+`sudo apt-get install build-essential python3-dev libjpeg-dev zlib1g-dev`.
+The Dockerfiles install their build prerequisites.
+
 Run the backend locally:
 
 ```bash

@@ -53,6 +53,30 @@ tracing and error logs as well. Downloads are private and uncached, but any
 recipient can read the coordinates in a shared location file. See the
 [limits and failure contract](API_CONTRACT.md#pdf-reports).
 
+### Temporary Pillow source pin
+
+ReportLab 4.5.1 requires Pillow. The report writer draws text and vectors
+without accepting images or calling ImageMath. The affected extension
+would still be installed. [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)
+covers releases through 13.0.0. At the time of the fix no patched release
+was available. The backend requires the [upstream fix](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08)
+by full commit and archive SHA-256 in both project metadata and uv.lock.
+This source build identifies itself as 13.1.0.dev0. The version alone does
+not establish that the fix is present. PyPI-only scanners can skip it.
+
+Verify with `uv lock --check`, `uv sync --frozen --extra dev` and
+`uv pip check` in `backend`. For an independent regression check, download
+the pinned archive, verify its SHA-256 against the manifest, and copy
+`Tests/test_imagemath_lambda_eval.py` alone into a temporary directory.
+Run the backend virtual environment's `python -m pytest` on that file with
+`-k test_binary_int32_min` to exercise the installed native extension.
+Do not run the test from the Pillow source tree.
+
+Replace the direct reference with a safe minimum version once an official
+patched release is verified. Regenerate the lock, remove the temporary
+Hatch direct-reference permission and revisit the build dependencies.
+Repeat the upstream regression, dependency review and PDF download tests.
+
 ## CI and supply-chain checks
 
 AI workflows with paid-service tokens run only when an `OWNER`, `MEMBER`, or
