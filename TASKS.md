@@ -1055,3 +1055,10 @@ text. They use the browser to download the CSV and JSON archive analysis.
 The offline scope excludes live data acquisition, official climate normals,
 subdaily rainfall intensity, inferred daily extrema from snapshots and
 historical position reconstruction. No production validation was performed.
+
+### Integration on Stage 26
+
+The stacked branch preserves the five PDF routes and adds the two explorer
+routes. [Targeted validation and matched workloads](docs/release/STAGE_27_INTEGRATION.md)
+show that concurrent PDF and analysis traffic still exceeds history and
+PNG budgets in both submission orders. This blocks merge.

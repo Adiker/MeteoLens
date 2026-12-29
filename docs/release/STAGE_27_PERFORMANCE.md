@@ -145,3 +145,8 @@ taskset -c 2,4 .venv/bin/python -m tests.performance_extremes --stagger --check
 cd ../frontend
 node scripts/performance.mjs --check
 ```
+
+## Stacked branch
+
+The [integration measurements](STAGE_27_INTEGRATION.md) compare all four
+revisions with the same seed and include a PDF plus analysis workload.
