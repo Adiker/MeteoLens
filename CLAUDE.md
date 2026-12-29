@@ -17,9 +17,9 @@ agent rules live in `AGENTS.md`; treat that file as authoritative.
   coordinates, Stage 19 public-internet security, Stage 20 production
   observability/backup/recovery, Stage 21 validation with tagged
   `v0.1.0-alpha`, and Stage 22 reviewed II aPGW hydro basin geometry.
-  Hydrological archive backfill, warning history, performance/scalability
-  hardening, and PDF reports remain future work until their own implementation,
-  docs, and tests land.
+  Stages 23–26 add daily hydrological backfill, warning history, performance
+  budgets and five offline PDF reports. See the [Stage 26 validation
+  notes](docs/release/STAGE_26_VALIDATION.md) for the mixed-load limits.
 - **Frontend plan:** React, TypeScript, Vite, Tailwind CSS, shadcn/ui, MapLibre
   GL, ECharts, TanStack Query, Zustand.
 - **Backend plan:** Python FastAPI, Pydantic, httpx, scheduler, cache, SQLite

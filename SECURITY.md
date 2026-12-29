@@ -10,15 +10,16 @@ coordinate a fix before public disclosure.
 
 ## Deployment model and limits
 
-MeteoLens has three HTTP route categories: public read-only data, exports, and
-metadata routes; expensive product-frame rendering; and administrative archive
-backfill. Archive backfill is disabled unless `METEOLENS_ADMIN_TOKEN` is
-configured. Enabled deployments require that exact value in
+MeteoLens groups HTTP routes by cost and privilege. Public reads serve data,
+exports and metadata. Expensive routes render product frames and PDFs.
+Administrative routes handle archive backfill, which stays disabled unless
+`METEOLENS_ADMIN_TOKEN` is configured. Enabled deployments require that exact
+value in
 `X-MeteoLens-Admin-Token`; it is an operator credential, not a user account
 system. Store it outside git and never expose it to browser code.
 
 The production nginx entrypoint applies a 64 KB request-body maximum, finite
-timeouts, per-IP public and product-render request limits, and HTTP security
+timeouts, per-IP public, product-render and PDF limits, and HTTP security
 headers. The backend coalesces duplicate in-flight renders, limits render
 concurrency, permits only one archive import, and applies an archive duplicate
 range cooldown. Product download size remains bounded. Product render downloads
@@ -35,6 +36,46 @@ the trusted range to that network before treating the limits as per-client.
 The production backend is non-root, read-only outside `/data`, capability-free,
 and uses `no-new-privileges`. Nginx is likewise non-root and read-only apart
 from its temporary filesystem.
+
+## PDF boundary
+
+Public PDFs accept only validated report parameters. The single worker has
+no shell, arbitrary file or URL inputs, markup interpreter, browser or remote
+fonts. Server configuration selects the read-only database and cache roots.
+The worker also rejects Python socket connection and DNS audit events as a
+defense in depth. The process is not a general-purpose sandbox. Keep trusted
+geometry manifests and server assets under operator control.
+
+Keep report query strings out of access logs. Coordinates can be sensitive.
+The nginx access log uses `$uri` and rate-limit messages for this route use
+notice level below the standard warning threshold. Review custom proxies,
+tracing and error logs as well. Downloads are private and uncached, but any
+recipient can read the coordinates in a shared location file. See the
+[limits and failure contract](API_CONTRACT.md#pdf-reports).
+
+### Temporary Pillow source pin
+
+ReportLab 4.5.1 requires Pillow. The report writer draws text and vectors
+without accepting images or calling ImageMath. The affected extension
+would still be installed. [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)
+covers releases through 13.0.0. At the time of the fix no patched release
+was available. The backend requires the [upstream fix](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08)
+by full commit and archive SHA-256 in both project metadata and uv.lock.
+This source build identifies itself as 13.1.0.dev0. The version alone does
+not establish that the fix is present. PyPI-only scanners can skip it.
+
+Verify with `uv lock --check`, `uv sync --frozen --extra dev` and
+`uv pip check` in `backend`. For an independent regression check, download
+the pinned archive, verify its SHA-256 against the manifest, and copy
+`Tests/test_imagemath_lambda_eval.py` alone into a temporary directory.
+Run the backend virtual environment's `python -m pytest` on that file with
+`-k test_binary_int32_min` to exercise the installed native extension.
+Do not run the test from the Pillow source tree.
+
+Replace the direct reference with a safe minimum version once an official
+patched release is verified. Regenerate the lock, remove the temporary
+Hatch direct-reference permission and revisit the build dependencies.
+Repeat the upstream regression, dependency review and PDF download tests.
 
 ## CI and supply-chain checks
 

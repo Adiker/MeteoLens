@@ -24,6 +24,9 @@ const LAYER_BY_HOTKEY = new Map(LAYERS.map((layer) => [layer.hotkey, layer.key])
 export function useKeyboardShortcuts(): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      // A native modal handles its own keyboard navigation, including Escape
+      // while the focused submit button becomes disabled during a download.
+      if (document.querySelector("dialog[open]")) return;
       const store = useAppStore.getState();
 
       // Escape works everywhere: close help, then clear selection.

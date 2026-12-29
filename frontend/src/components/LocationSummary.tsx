@@ -5,6 +5,7 @@ import { formatTimestamp, warningLevelLabel, WARNING_LEVEL_COLOR } from "../lib/
 import { flyTo } from "../lib/mapBus";
 import { useAppStore } from "../store/appStore";
 import { CacheBadges, Spinner, StateNotice } from "./primitives";
+import { ReportButton } from "./ReportDialog";
 
 export function LocationSummary() {
   const userLocation = useAppStore((state) => state.userLocation);
@@ -118,6 +119,18 @@ export function LocationSummary() {
             </ul>
           )}
 
+          <ReportButton
+            key={`${userLocation.lat},${userLocation.lon}`}
+            report={{
+              request: {
+                kind: "location",
+                lat: userLocation.lat,
+                lon: userLocation.lon,
+                radius_km: data.radius_km,
+              },
+              summary: `${userLocation.lat.toFixed(4)}, ${userLocation.lon.toFixed(4)} · promień ${data.radius_km} km`,
+            }}
+          />
           {data.notes.length > 0 && (
             <p className="mt-2 text-[11px] text-muted-foreground">{data.notes[0]}</p>
           )}

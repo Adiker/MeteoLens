@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { CAPTURE_PNG_EVENT } from "../lib/mapBus";
+import { CAPTURE_PNG_EVENT, readReportView } from "../lib/mapBus";
 import { useAppStore } from "../store/appStore";
 
 const mapMocks = vi.hoisted(() => ({
@@ -51,6 +51,9 @@ vi.mock("maplibre-gl", () => {
     getCanvas = vi.fn(
       () => ({ width: 800, height: 600, style: {} }) as unknown as HTMLCanvasElement,
     );
+    getBounds = vi.fn(() => ({
+      getWest: () => 14, getSouth: () => 49, getEast: () => 24, getNorth: () => 55,
+    }));
     getCenter = vi.fn(() => ({ lng: 19, lat: 52 }));
     getZoom = vi.fn(() => 5.4);
   }
@@ -430,6 +433,11 @@ describe("MapShell", () => {
         "/api/v1/products/COSMO_HVD_00_00/render/202607040000_202607040000_lfff00000000",
       );
       expect(options.coordinates[0]).toEqual([10.963, 57.695]);
+    });
+    expect(readReportView()).toEqual({
+      bbox: "14.000000,49.000000,24.000000,55.000000",
+      product_id: "COSMO_HVD_00_00",
+      frame_time: "2026-07-04T00:00:00+00:00",
     });
   });
 

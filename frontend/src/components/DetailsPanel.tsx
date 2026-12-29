@@ -28,6 +28,7 @@ import {
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/appStore";
 import { Field, Spinner, StateNotice } from "./primitives";
+import { ReportButton } from "./ReportDialog";
 
 const StationChart = lazy(async () => ({
   default: (await import("./StationChart")).StationChart,
@@ -120,6 +121,16 @@ const HYDRO_HISTORY_METRICS = [
   { key: "flow", label: "Przepływ" },
   { key: "water_temperature", label: "Temperatura wody" },
 ] as const;
+
+// Inclusive UTC dates. Anchor a stale station's initial range to its last
+// observation so the sheet never labels old data as current.
+function reportWeek(latest: string | null) {
+  const end = latest ? Date.parse(latest) : NaN;
+  const day = new Date(Number.isFinite(end) ? end : Date.now());
+  const to = day.toISOString().slice(0, 10);
+  day.setUTCDate(day.getUTCDate() - 6);
+  return { from: day.toISOString().slice(0, 10), to };
+}
 
 function StationDetails({ id, expert }: { id: string; expert: boolean }) {
   const stationQuery = useStationQuery(id);
@@ -285,6 +296,19 @@ function StationDetails({ id, expert }: { id: string; expert: boolean }) {
         >
           <Download aria-hidden className="size-3.5" /> JSON
         </a>
+        <ReportButton
+          key={station.id}
+          report={{
+            request: {
+              kind: "station",
+              station_id: station.id,
+              metric: selectedMetric,
+              ...reportWeek(latest_observed_at),
+            },
+            summary: `${station.name} · ${station.id}`,
+            metrics: [...new Set(currentObservations.map((observation) => observation.metric))],
+          }}
+        />
       </div>
 
       {expert && <RawSection raw={station.raw} />}
@@ -414,6 +438,13 @@ function WarningDetails({ id, expert }: { id: string; expert: boolean }) {
         status={warningQuery.isPaused ? null : warningQuery.data.snapshotStatus}
       />
       <MissingFields fields={warning.missing_fields} />
+      <ReportButton
+        key={warning.id}
+        report={{
+          request: { kind: "warning", warning_id: warning.id },
+          summary: `${warning.event} · ${warning.id} · ostatni zapis IMGW-PIB`,
+        }}
+      />
       {!warning.history_available && (
         <p className="text-xs text-muted-foreground">
           {warningQuery.data.alerting_disclaimer}
@@ -673,7 +704,7 @@ export function DetailsPanel() {
       className={cn(
         "absolute z-20 overflow-y-auto border-border bg-card text-card-foreground shadow-xl",
         // Mobile: bottom sheet. Desktop: right side panel.
-        "inset-x-0 bottom-0 max-h-[70vh] rounded-t-xl border-t p-4",
+        "inset-x-0 bottom-0 max-h-[min(70vh,100%)] rounded-t-xl border-t p-4",
         "lg:inset-y-4 lg:left-auto lg:right-4 lg:max-h-none lg:w-[380px] lg:rounded-lg lg:border",
       )}
       aria-label="Panel szczegółów"

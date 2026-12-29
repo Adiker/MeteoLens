@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-from sqlite3 import Row
+from sqlite3 import Connection, Row
 from threading import Lock
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
@@ -523,8 +523,11 @@ class ObservationRepository:
         observed_to: datetime | None = None,
         interval: Interval = "raw",
         limit: int = 500,
+        connection: Connection | None = None,
     ) -> list[dict[str, Any]]:
-        ensure_db()
+        if connection is None:
+            ensure_db()
+            connection = get_engine()
         clauses = ["station_id = ?"]
         params: list[Any] = [station_id]
         if metric is not None:
@@ -541,7 +544,6 @@ class ObservationRepository:
         newest_first = observed_from is None
         order_direction = "DESC" if newest_first else "ASC"
         tie_order = "DESC" if metric is not None and newest_first else "ASC"
-        connection = get_engine()
         with _history_scan:
             rows = connection.execute(
                 f"""

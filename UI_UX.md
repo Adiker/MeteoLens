@@ -306,9 +306,6 @@ target spec above, driven by current backend data:
   approximations; future work may tighten mapping without hiding precision.
 - Archive import remains an API/CLI operator action. The public station panel
   does not expose administrative import controls.
-- PDF reports may add report download actions for selected stations, source
-  freshness, location summaries, or map-state snapshots, with attribution and
-  processed-data notices on every report.
 - Observability/performance hardening may add lighter chunk loading and clearer
   operational status panels without turning the map dashboard into a marketing
   landing page.
@@ -330,3 +327,27 @@ gaps. No samples are removed. Live and archive series remain separate and
 nulls break the line. Chart data failures are shown explicitly. API JSON
 requests have a 15-second deadline. Switching map layers, station search or
 observation queries can cancel the obsolete request.
+
+## Stage 26 printable briefings
+
+Keep PDF downloads in context. Station and current-warning details and the
+location panel have individual buttons. The toolbar export menu offers the
+map and freshness reports above the existing formats. It supports arrow
+navigation and Escape. Disable the map action when no layers are selected.
+Keep controls reachable on the mobile bottom sheet in both themes.
+
+A native confirmation dialog captures the selection at opening and returns
+focus on close. Station dates are inclusive UTC dates, defaulting to seven
+days ending at the latest measurement or today when unknown. The selected
+hydro metric is the default. The user can change the metric and dates before
+submitting. Validate the range inline. The location dialog calls attention
+to coordinates. The map dialog describes the active layers, station filters
+and optional product metadata. Local alert rules stay private.
+
+Show a progress status during download. Cancel and Escape abort the request.
+Report unavailable sources, invalid selections, ambiguous warnings, size
+limits and temporary capacity failures. Do not save an error page as a PDF.
+The client deadline is 15 seconds. The [print template](docs/power-user/PDF_EXPORT_PLAN.md)
+uses high-contrast text, fixed A4 margins, repeated table headings, local
+fonts, labelled values and per-page responsibility notices. The application
+and documents use Polish. The browser controls native date presentation.

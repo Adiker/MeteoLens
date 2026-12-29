@@ -57,7 +57,8 @@ Planned backend module layout:
 - `app/cache`: raw payload storage, normalized rows, freshness metadata.
 - `app/db`: database engine, migrations, repositories.
 - `app/api`: public API routes for frontend.
-- `app/export`: CSV, JSON, GeoJSON, and later PDF/PNG support.
+- `app/api/v1.py` serves CSV, JSON and GeoJSON exports.
+- `app/api/reports.py` and `app/reports/` serve read-only PDFs.
 
 ## Frontend Modules
 
@@ -506,8 +507,36 @@ Stage 16 extends exports with station observation range CSV/JSON, warning
 GeoJSON, and map-state JSON. Warning GeoJSON preserves unresolved warning
 geometry in `non_spatial_records` and `missing_geometry`; map-state JSON records
 visible layers, map view, mode/theme, selection, filters, timeline state, cache
-state, and per-layer feature/record/missing-geometry counts. PDF reports remain
-planned only in `docs/power-user/PDF_EXPORT_PLAN.md`.
+state, and per-layer feature/record/missing-geometry counts.
+
+### Stage 26 PDF generation
+
+The frontend freezes the selection when opening a native dialog. MapLibre
+supplies current bounds on demand. Only typed query fields reach FastAPI.
+A separate one-slot gate rejects concurrent requests immediately. A worker
+process per download allows hard cancellation and isolates the renderer and
+its font registry from the API loop. The API sends JSON on stdin containing
+server-owned paths, the validated selection and one UTC clock value. It
+returns the completed binary from stdout or a bounded error. The worker
+receives a minimal environment, does not run application startup or migrations
+and has no scheduler. No report is written to disk. The worker is killed
+and reaped on timeout or disconnection.
+
+`sources.py` reads one generation per key and evaluates TTL at the report
+clock. Source files and SQLite need not represent a cross-source transaction.
+`station.py` injects a read-only SQLite connection into the existing raw query,
+counts origins on the actual bounded result and isolates snapshot readings
+outside the filter. `briefings.py` builds the other four templates. `maps.py`
+uses reviewed geometry for matching and clipped outlines, with no spatial
+inference for unresolved areas. `models.py` defines the text, tables, charts
+and map primitives consumed by `pdf.py`. ReportLab draws literal text and
+vectors with packaged DejaVu Sans. No HTML parser or web browser is involved.
+
+The [guide](docs/power-user/PDF_EXPORT_PLAN.md) includes QA and limits.
+Fixture-only model, extraction, abuse and endpoint tests run under pytest.
+Playwright downloads the files through the live local frontend and backend.
+The [mixed probe](docs/release/STAGE_26_PERFORMANCE.md) measures contention
+outside ordinary CI.
 
 ## Error Handling
 
@@ -719,6 +748,5 @@ for workloads and executable thresholds.
 - Radar products after product endpoint and file format research.
 - GRIB/model products through dedicated parsers and tiling/rendering pipeline.
 - Local alerting and PWA.
-- PDF report generation.
 - Saved locations, saved views, and user dashboards.
 - Generated public API client from OpenAPI after the API stabilizes.

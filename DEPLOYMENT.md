@@ -327,3 +327,29 @@ more admission timeouts in five minutes and sustained five-minute p95 above
 500 ms for map, map export or station history over ten minutes. Check CPU,
 RSS, source age, render waiting and import activity before raising limits.
 The HTTP histogram measures response creation and excludes download time.
+
+### PDF worker capacity
+
+Rebuild the backend with the updated Python dependencies and packaged
+fonts. The build stage compiles the [pinned Pillow fix](SECURITY.md#temporary-pillow-source-pin)
+and needs access to the upstream GitHub archive and Python package index.
+The runtime stage copies the virtual environment and uses JPEG and zlib
+without the compiler toolchain. The server needs a file-backed SQLite database initialized by app
+startup and permission to spawn a short-lived Python child. It does not
+require a display, system fonts, a writable report spool or network access
+for generation. Keep a single API process. Each process would add another
+PDF slot and scheduler.
+
+The nginx report location limits clients to six requests/minute/IP with
+burst one, returns 429 on excess, disables disk buffering of responses and
+has a 12-second read timeout. The API admits one worker with no queue. A
+busy response is 503 with Retry-After. Linux bounds the worker address space
+at 512 MiB and CPU at 6/7 seconds. The parent stops a stalled exchange after
+8 seconds. Monitor HTTP status and latency for the five report routes and
+inspect worker exits. Do not log the coordinates or query strings.
+
+The [mixed workload](docs/release/STAGE_26_PERFORMANCE.md) exceeded some
+Stage 25 budgets at full concurrent read and render load. Keep headroom for
+the child, geometry and product rendering. Recheck on target hardware before
+raising throughput. The [QA guide](docs/power-user/PDF_EXPORT_PLAN.md)
+includes offline checks that need no production credentials.

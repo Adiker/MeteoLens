@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, fetchStation } from "./client";
+import { ApiError, fetchPdf, fetchStation } from "./client";
 
 function mockResponse(status: number, body: unknown) {
   vi.stubGlobal(
@@ -45,5 +45,17 @@ describe("client error parsing", () => {
     expect(error).toBeInstanceOf(ApiError);
     expect(error.code).toBe("not_found");
     expect(error.message).toContain("404");
+  });
+});
+
+describe("PDF responses", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(["text/html", "application/pdf"])("rejects HTML labelled as %s", async (type) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html/>", {
+      headers: { "Content-Type": type },
+    })));
+    await expect(fetchPdf({ kind: "freshness" }, new AbortController().signal))
+      .rejects.toMatchObject({ status: 502 });
   });
 });
