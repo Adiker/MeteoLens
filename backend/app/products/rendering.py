@@ -30,7 +30,12 @@ from app.core.outbound_url import OutboundUrlError, validate_product_download_ur
 from app.normalization.models import ATTRIBUTION, PROCESSED_NOTICE
 from app.products import grib1
 from app.products.png import write_rgba_png
-from app.products.rotated_grid import RotatedGridSpec, resample_to_mercator, true_bounds
+from app.products.rotated_grid import (
+    RotatedGridSpec,
+    project_rgba,
+    resample_to_mercator,
+    true_bounds,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -338,7 +343,7 @@ def _render_uncached(
     grid, bounds = resample_to_mercator(
         values, spec, width=settings.product_render_width
     )
-    pixels = _apply_palette(grid, variable.palette)
+    pixels = _project_palette(values, grid, spec, variable.palette)
     frame_time = record.valid_time.isoformat() if record.valid_time else None
     run_time = record.reference_time.isoformat()
     rendered_at = datetime.now(UTC).isoformat()
@@ -542,6 +547,25 @@ def _verify_grid(spec: RotatedGridSpec) -> None:
             + "). Refusing to render at a wrong map position; re-verify the "
             "grid and update EXPECTED_COSMO_GRID.",
         )
+
+
+def _project_palette(
+    values: np.ndarray,
+    grid: np.ndarray,
+    spec: RotatedGridSpec,
+    palette: tuple[tuple[float, tuple[int, int, int]], ...],
+) -> np.ndarray:
+    # Nearest-neighbour projection only copies values. Interpolate colours
+    # once per source cell when multiple output pixels share each cell.
+    # The projected numeric grid still determines the public min/max.
+    if grid.size <= values.size:
+        return _apply_palette(grid, palette)
+    return project_rgba(
+        _apply_palette(values, palette),
+        spec,
+        width=grid.shape[1],
+        outside=_apply_palette(np.array([[np.nan]]), palette),
+    )
 
 
 def _apply_palette(
