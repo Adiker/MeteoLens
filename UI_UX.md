@@ -312,3 +312,21 @@ target spec above, driven by current backend data:
 - Observability/performance hardening may add lighter chunk loading and clearer
   operational status panels without turning the map dashboard into a marketing
   landing page.
+
+## Stage 25 freshness and rendering
+
+The map and layer controls share a single request. A persistent amber notice
+names affected layers and reports stale, unavailable or invalid data even with
+the mobile controls closed. Map PNG captures include the notice alongside
+attribution. Source status belongs to the displayed snapshot. A failed map
+refetch warns that the retained data may be stale. Detail panels label stale
+or unconfirmed data next to the retrieval time. Warning lists and location
+results show degraded source badges. Active views recheck data on a roughly
+one-minute cadence. A background tab can lag until it resumes.
+
+Station charts and expert tools load when opened. Dense lines above 500
+readings omit point markers unless a reading would become invisible between
+gaps. No samples are removed. Live and archive series remain separate and
+nulls break the line. Chart data failures are shown explicitly. API JSON
+requests have a 15-second deadline. Switching map layers, station search or
+observation queries can cancel the obsolete request.

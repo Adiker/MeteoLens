@@ -3,10 +3,19 @@ import { expect, test } from "@playwright/test";
 // The webServer config seeds the backend cache from the parser test fixtures
 // (backend/tests/fixtures), so station/warning ids and values below mirror
 // those fixtures — see backend/tests/e2e_seed_cache.py.
+test.beforeEach(async ({ page }) => {
+  await page.route("https://tile.openstreetmap.org/**", (route) => route.abort());
+});
+
 const HYDRO_STATION_ID = "hydro:151140030";
 const METEO_WARNING_ID = "warningsmeteo:Sk20260630043222424";
 
 test("loads the map shell with attribution and layer toggles", async ({ page }) => {
+  const layers: string[] = [];
+  // StrictMode cancels its throwaway mount. Count completed responses here.
+  page.on("response", (response) => {
+    if (response.url().includes("/api/v1/map/layers")) layers.push(response.url());
+  });
   await page.goto("/");
 
   await expect(page.getByRole("heading", { name: "MeteoLens" })).toBeVisible();
@@ -14,6 +23,7 @@ test("loads the map shell with attribution and layer toggles", async ({ page }) 
   await expect(page.getByText("Źródło danych: IMGW-PIB.")).toBeVisible();
   await expect(page.getByText(/Państwowy Rejestr Granic/)).toBeVisible();
   await expect(page.getByLabel("Warstwa Stacje synoptyczne")).toBeChecked();
+  await expect.poll(() => layers.length).toBe(1);
 });
 
 test("searches for a station and shows its details honestly, including missing values", async ({
@@ -40,6 +50,8 @@ test("searches for a station and shows its details honestly, including missing v
     ),
   );
 
+  await panel.getByRole("button", { name: "Wykres" }).click();
+  await expect(panel.locator("canvas").first()).toBeVisible();
   await panel.getByLabel("Zamknij panel szczegółów").click();
   await expect(panel).not.toBeVisible();
 });

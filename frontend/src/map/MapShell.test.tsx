@@ -157,7 +157,10 @@ describe("MapShell", () => {
 
     await renderMapShell();
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/v1/geometry/datasets")),
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/v1/geometry/datasets"),
+        expect.objectContaining({ signal: expect.anything() }),
+      ),
     );
     await waitFor(() => {
       fillText.mockClear();
@@ -428,6 +431,28 @@ describe("MapShell", () => {
       );
       expect(options.coordinates[0]).toEqual([10.963, 57.695]);
     });
+  });
+
+  it("marks the actual map snapshot stale and sends only marker fields to WebGL", async () => {
+    const feature = {
+      type: "Feature", id: "hydro:1", geometry: { type: "Point", coordinates: [19, 52] },
+      properties: { id: "hydro:1", station_type: "hydro", observations: [{ value: null }] },
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => url.includes("/map/layers") ? {
+        cache: [{ source_key: "hydro", status: { status: "stale", error: "timeout" } }],
+        layers: [{ key: "hydro_stations", geojson: { features: [feature] } }],
+      } : { layers: [], datasets: [] },
+    })));
+    const ui = await renderMapShell();
+    const map = mapMocks.instances[mapMocks.instances.length - 1]!;
+    map.fire("load");
+    expect(await ui.findByText(/hydro – dane nieaktualne/)).toBeVisible();
+    await waitFor(() => expect(map.sourceData.get("stations")).toEqual([{
+      ...feature, properties: { id: "hydro:1", station_type: "hydro" },
+    }]));
+    expect(feature.properties.observations[0].value).toBeNull();
   });
 
   it("filters station features above the expert delay threshold", async () => {

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 
-from app.db.engine import get_engine, init_db
+from app.db.engine import ensure_db, get_engine
 from app.normalization.models import Warning
 
 HistoryCompleteness = Literal["complete", "partial"]
@@ -48,7 +48,7 @@ def persist_warning_snapshot(
     if any(record.source_key != source_key for record in records):
         raise ValueError("Warning snapshot contains a record from another source.")
 
-    init_db()
+    ensure_db()
     connection = get_engine()
     retrieved_iso = _iso(retrieved_at)
     prepared = [_prepare_warning(record) for record in records]
@@ -402,7 +402,7 @@ def list_warning_events(
     cursor: str | None = None,
     limit: int = 100,
 ) -> dict[str, Any]:
-    init_db()
+    ensure_db()
     conditions: list[str] = []
     params: list[Any] = []
     if warning_type:
@@ -487,7 +487,7 @@ def list_warning_events(
 
 
 def get_warning_history(history_id: str) -> dict[str, Any] | None:
-    init_db()
+    ensure_db()
     connection = get_engine()
     history = connection.execute(
         "SELECT * FROM warning_histories WHERE history_id = ?",
@@ -565,7 +565,7 @@ def prune_warning_histories(
     source_key: str | None = None,
 ) -> dict[str, Any]:
     """Dry-run-first deletion of complete closed histories."""
-    init_db()
+    ensure_db()
     connection = get_engine()
     cutoff = datetime.combine(before, datetime.min.time(), tzinfo=UTC).isoformat()
     conditions = ["status IN ('removed', 'expired', 'cancelled')", "last_observed_at < ?"]

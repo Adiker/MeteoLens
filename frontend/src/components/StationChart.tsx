@@ -1,4 +1,4 @@
-import * as echarts from "echarts";
+import * as echarts from "../lib/charts";
 import { useEffect, useMemo, useRef } from "react";
 
 import type { Observation } from "../api/client";
@@ -85,7 +85,9 @@ export function StationChart({
     const grouped = new Map<SeriesOrigin, Observation[]>();
     for (const observation of timeSeriesPoints) {
       const origin = observationOrigin(observation);
-      grouped.set(origin, [...(grouped.get(origin) ?? []), observation]);
+      const group = grouped.get(origin);
+      if (group) group.push(observation);
+      else grouped.set(origin, [observation]);
     }
     return grouped;
   }, [timeSeriesPoints]);
@@ -124,7 +126,10 @@ export function StationChart({
         name: ORIGIN_LABEL[origin],
         type: "line" as const,
         connectNulls: false,
-        showSymbol: true,
+        // Preserve isolated readings between gaps, even on dense charts.
+        showSymbol: originPoints.length <= 500 || originPoints.some((point, i, points) =>
+          point.value != null && points[i - 1]?.value == null && points[i + 1]?.value == null
+        ),
         symbolSize: 5,
         lineStyle: {
           type: origin === "archive_import" ? ("dashed" as const) : ("solid" as const),
@@ -141,6 +146,7 @@ export function StationChart({
         })),
       }));
       chart.setOption({
+        animation: timeSeriesPoints.length <= 500,
         grid: { left: 8, right: 16, top: 34, bottom: 24, containLabel: true },
         legend: {
           show: series.length > 1,

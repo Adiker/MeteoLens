@@ -4,7 +4,7 @@ import { useLocationSummaryQuery } from "../api/queries";
 import { formatTimestamp, warningLevelLabel, WARNING_LEVEL_COLOR } from "../lib/format";
 import { flyTo } from "../lib/mapBus";
 import { useAppStore } from "../store/appStore";
-import { Spinner, StateNotice } from "./primitives";
+import { CacheBadges, Spinner, StateNotice } from "./primitives";
 
 export function LocationSummary() {
   const userLocation = useAppStore((state) => state.userLocation);
@@ -20,6 +20,7 @@ export function LocationSummary() {
   const data = summaryQuery.data;
   const stations = data?.nearest_stations ?? [];
   const warnings = data?.warnings ?? [];
+  const issues = (data?.cache ?? []).filter(({ status }) => status.status !== "fresh");
 
   return (
     <section className="rounded-md border border-primary/40 bg-primary/5 p-3">
@@ -42,6 +43,7 @@ export function LocationSummary() {
         {data ? ` · promień ${data.radius_km} km` : ""}
       </p>
 
+      <CacheBadges cache={issues} />
       {summaryQuery.isLoading && <Spinner label="Szukanie najbliższych stacji..." />}
       {summaryQuery.isError && <StateNotice tone="error" title="Nie udało się pobrać danych lokalizacji." />}
 
@@ -83,7 +85,10 @@ export function LocationSummary() {
             <AlertTriangle aria-hidden className="size-3" /> Aktywne ostrzeżenia ({warnings.length})
           </h4>
           {warnings.length === 0 ? (
-            <p className="text-xs text-muted-foreground">Brak aktywnych ostrzeżeń.</p>
+            <p className="text-xs text-muted-foreground">
+              {issues.some((issue) => issue.source_key.startsWith("warnings"))
+                ? "Niepełne dane o ostrzeżeniach." : "Brak aktywnych ostrzeżeń."}
+            </p>
           ) : (
             <ul className="space-y-1">
               {warnings.map((warning) => (

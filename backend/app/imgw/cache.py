@@ -1,10 +1,18 @@
 import os
+from collections import OrderedDict
 from datetime import UTC, datetime
+from functools import cached_property
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from threading import Lock
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
+
+from app.core.observability import metrics
+from app.normalization.models import NormalizedRecord
+
+_RECORDS = TypeAdapter(tuple[NormalizedRecord, ...])
 
 
 class CacheStatus(BaseModel):
@@ -25,6 +33,51 @@ class CachedSourcePayload(BaseModel):
     record_count: int = 0
     parser_warnings: list[str] = Field(default_factory=list)
     error: str | None = None
+
+    @cached_property
+    def records(self) -> tuple[NormalizedRecord, ...]:
+        return _RECORDS.validate_python(self.normalized_payload)
+
+
+# Keep one generation per file. Larger sources remain readable from disk.
+_MAX_SNAPSHOTS = 8
+_MAX_FILE_BYTES = 4 * 1024 * 1024
+_snapshots: OrderedDict[Path, tuple[os.stat_result, CachedSourcePayload]] = OrderedDict()
+_lock = Lock()
+
+
+def _snapshot(path: Path) -> CachedSourcePayload | None:
+    try:
+        version = path.stat()
+    except FileNotFoundError:
+        return None
+    if version.st_size > _MAX_FILE_BYTES:
+        metrics.snapshot_reads.labels(result="bypass").inc()
+        return CachedSourcePayload.model_validate_json(path.read_bytes())
+    # Serialize cold loads so a burst doesn't parse the same snapshot repeatedly.
+    with _lock:
+        item = _snapshots.get(path)
+        if item is not None:
+            old, payload = item
+            if (
+                os.path.samestat(old, version)
+                and old.st_mtime_ns == version.st_mtime_ns
+                and old.st_ctime_ns == version.st_ctime_ns
+                and old.st_size == version.st_size
+            ):
+                _snapshots.move_to_end(path)
+                metrics.snapshot_reads.labels(result="hit").inc()
+                return payload
+        metrics.snapshot_reads.labels(result="miss").inc()
+        with path.open("rb") as stream:
+            version = os.fstat(stream.fileno())
+            payload = CachedSourcePayload.model_validate_json(stream.read())
+        if version.st_size <= _MAX_FILE_BYTES:
+            _snapshots[path] = (version, payload)
+            _snapshots.move_to_end(path)
+            if len(_snapshots) > _MAX_SNAPSHOTS:
+                _snapshots.popitem(last=False)
+        return payload
 
 
 class SourceCache:
@@ -79,36 +132,37 @@ class SourceCache:
         write_text_atomic(self._path_for(source_key), _json_dump(payload))
 
     def read(self, source_key: str) -> CachedSourcePayload | None:
-        cache_file = self._path_for(source_key)
-        if not cache_file.exists():
-            return None
+        payload = _snapshot(self._path_for(source_key))
+        return payload.model_copy(deep=True) if payload else None
 
-        return CachedSourcePayload.model_validate(_json_load(cache_file))
+    def snapshot(self, source_key: str) -> CachedSourcePayload | None:
+        """Shared read-only snapshot. Copy before any request-specific enrichment."""
+        return _snapshot(self._path_for(source_key))
 
     def status(self, source_key: str, *, ttl_seconds: int) -> CacheStatus:
-        cache_file = self._path_for(source_key)
-        if not cache_file.exists():
-            return CacheStatus(status="empty")
-
         try:
-            payload = _json_load(cache_file)
-            retrieved_at = datetime.fromisoformat(payload["retrieved_at"])
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+            return self.snapshot_status(self.snapshot(source_key), ttl_seconds=ttl_seconds)
+        except (OSError, ValueError, TypeError) as exc:
             return CacheStatus(status="invalid", error=str(exc))
 
+    @staticmethod
+    def snapshot_status(payload: CachedSourcePayload | None, *, ttl_seconds: int) -> CacheStatus:
+        if payload is None:
+            return CacheStatus(status="empty")
+        retrieved_at = payload.retrieved_at
         age = max(0, round((datetime.now(UTC) - retrieved_at).total_seconds()))
-        has_success_payload = payload.get("raw_payload") is not None
-        status = "fresh" if age <= ttl_seconds and not payload.get("error") else "stale"
-        if payload.get("error"):
+        has_success_payload = payload.raw_payload is not None
+        status = "fresh" if age <= ttl_seconds and not payload.error else "stale"
+        if payload.error:
             status = "stale" if has_success_payload else "error"
 
         return CacheStatus(
             status=status,
             last_success_at=retrieved_at if has_success_payload else None,
             age_seconds=age,
-            record_count=payload.get("record_count"),
-            parser_warnings=payload.get("parser_warnings", []),
-            error=payload.get("error"),
+            record_count=payload.record_count,
+            parser_warnings=payload.parser_warnings,
+            error=payload.error,
         )
 
 
@@ -153,6 +207,6 @@ def _load_existing_success(path: Path) -> dict[str, Any] | None:
         payload = _json_load(path)
     except (OSError, ValueError, TypeError):
         return None
-    if payload.get("raw_payload") is None:
+    if not isinstance(payload, dict) or payload.get("raw_payload") is None:
         return None
     return payload

@@ -676,8 +676,42 @@ readiness state while stale cache continues to serve; SQLite or `/data` failures
 produce `503 not_ready`. Storage gauges report SQLite, cache, geometry, product
 files, and `/data` disk usage. `app.operations.backup` uses SQLite's backup API
 for portable backups and validates checksums plus `PRAGMA integrity_check`
-before restore. Stage 25 remains responsible for measured performance and
-scalability thresholds.
+before restore.
+
+## Stage 25 performance boundaries
+
+One process owns the scheduler, read gates, SQLite connection registry and
+in-memory caches. See the [benchmark report](docs/release/STAGE_25_PERFORMANCE.md)
+for workloads and executable thresholds.
+
+- Each IMGW client admits three concurrent JSON attempts. Each attempt has
+  an asyncio deadline in addition to HTTPX timeouts. Parsing, file writes
+  and SQLite persistence run off the event loop. Failures are recorded per
+  source. The last successful retrieval keeps its original timestamp.
+- The process LRU keeps at most eight source files up to 4 MiB each by
+  serialized size. Large files bypass it. Python object overhead is additional.
+  Atomic replacement changes file identity. Readers also compare size, mtime
+  and ctime in nanoseconds. Normalized models are shared read-only. SYNOP
+  enrichment copies the station before attaching local geometry. Each
+  collection derives status and records from the same snapshot and checks TTL
+  again on every read. No final response or query result is cached.
+- Startup runs transactional migrations. Implicit initialization is guarded
+  until engine reset. The station/time index serves metric-free history.
+  A short process lock serializes large SQLite row fetches to avoid interpreter
+  contention. Bucketing happens outside it and expands only the last row of
+  each returned group into full metadata. Values, null filtering, bucket
+  boundaries, source mixing and the existing input window stay unchanged.
+- Live persistence commits once per station source. Archive sync probes unique
+  keys in batches of 200 inside its write transaction, then applies the existing
+  per-row correction rules and authoritative withdrawal handling.
+- Four GET handlers can compute responses in each of two groups, ordinary API
+  and render. Admission expires after one second. The gate ends at response
+  creation. File transfer and reverse-proxy limits are separate. The admin
+  import gate, readiness and metrics remain independent. Synchronous route
+  functions use FastAPI's worker pool.
+- The browser shares one active-layer query. MapLibre receives only marker
+  geometry, ID and station type after filtering. Full data stays in the client
+  and API. MapLibre loads initially. ECharts and expert tools load on demand.
 
 ## Extension Points
 

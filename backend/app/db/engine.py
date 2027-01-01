@@ -202,6 +202,10 @@ CREATE TABLE IF NOT EXISTS warning_events (
 
 POST_MIGRATION_STATEMENTS = (
     """
+    CREATE INDEX IF NOT EXISTS idx_obs_station_time
+        ON observation_history(station_id, observed_at DESC, metric)
+    """,
+    """
     CREATE INDEX IF NOT EXISTS idx_obs_station_metric_time
         ON observation_history(station_id, metric, observed_at)
     """,
@@ -385,8 +389,26 @@ def get_engine() -> sqlite3.Connection:
         return connection
 
 
+_schema_ready = False
+
+
+def ensure_db() -> None:
+    """Migrate once per engine lifetime. Readers must not take SQLite's writer lock."""
+    with _ENGINE_CONNECTIONS_LOCK:
+        if not _schema_ready:
+            init_db()
+
+
 def init_db() -> None:
-    connection = get_engine()
+    """Explicit startup and maintenance calls always check the schema."""
+    global _schema_ready
+    with _ENGINE_CONNECTIONS_LOCK:
+        _schema_ready = False
+        _migrate(get_engine())
+        _schema_ready = True
+
+
+def _migrate(connection: sqlite3.Connection) -> None:
     try:
         connection.execute("BEGIN IMMEDIATE")
         for statement in SCHEMA_SQL.split(";"):
@@ -482,7 +504,9 @@ def _migrate_observation_history_origin_key(connection: sqlite3.Connection) -> N
 
 
 def reset_engine_cache() -> None:
+    global _schema_ready
     with _ENGINE_CONNECTIONS_LOCK:
+        _schema_ready = False
         connections = list(_ENGINE_CONNECTIONS.values())
         _ENGINE_CONNECTIONS.clear()
     for connection in connections:

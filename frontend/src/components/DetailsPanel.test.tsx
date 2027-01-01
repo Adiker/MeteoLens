@@ -11,7 +11,7 @@ import type {
 import { useAppStore } from "../store/appStore";
 import { DetailsPanel } from "./DetailsPanel";
 
-vi.mock("echarts", () => ({
+vi.mock("../lib/charts", () => ({
   init: () => ({
     setOption: () => {},
     resize: () => {},

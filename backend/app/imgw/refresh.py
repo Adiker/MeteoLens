@@ -33,66 +33,73 @@ async def refresh_source(
     stage = "fetch"
     try:
         fetch = await client.fetch_json(source)
-        metadata = SourceMetadata(
-            source_key=source.key,
-            url=fetch.url,
-            retrieved_at=fetch.retrieved_at,
-        )
         stage = "parse"
-        parse_result = parse_source(source.key, fetch.payload, metadata)
-        normalized_payload = [
-            record.model_dump(mode="json") for record in parse_result.records
-        ]
-        cache.write_success(
-            source_key=source.key,
-            url=fetch.url,
-            retrieved_at=fetch.retrieved_at,
-            raw_payload=fetch.payload,
-            normalized_payload=normalized_payload,
-            parser_warnings=parse_result.warnings,
-        )
-        from app.db.engine import init_db
-        from app.normalization.models import Station, Warning
-        from app.services.observation_history import persist_station
-        from app.services.warning_history import persist_warning_snapshot
 
-        stage = "persist"
-        init_db()
-        for record in parse_result.records:
-            if isinstance(record, Station):
-                persist_station(record)
-        warning_records = [
-            record for record in parse_result.records if isinstance(record, Warning)
-        ]
-        if source.key in {"warningsmeteo", "warningshydro"}:
-            history_result = persist_warning_snapshot(
-                warning_records,
+        def store_snapshot() -> SourceRefreshResult:
+            nonlocal stage
+            metadata = SourceMetadata(
                 source_key=source.key,
+                url=fetch.url,
                 retrieved_at=fetch.retrieved_at,
+            )
+            parse_result = parse_source(source.key, fetch.payload, metadata)
+            normalized_payload = [record.model_dump(mode="json") for record in parse_result.records]
+            cache.write_success(
+                source_key=source.key,
+                url=fetch.url,
+                retrieved_at=fetch.retrieved_at,
+                raw_payload=fetch.payload,
+                normalized_payload=normalized_payload,
                 parser_warnings=parse_result.warnings,
             )
-            metrics.warning_history_snapshots.labels(
-                source_key=source.key,
-                completeness=history_result.completeness,
-            ).inc()
-            metrics.warning_history_versions.labels(source_key=source.key).inc(
-                history_result.versions_created
-            )
-            for change_kind, count in history_result.event_kind_counts.items():
-                metrics.warning_history_events.labels(
+            from app.normalization.models import Station, Warning
+            from app.services.observation_history import persist_stations
+            from app.services.warning_history import persist_warning_snapshot
+
+            stage = "persist"
+            stations = [r for r in parse_result.records if isinstance(r, Station)]
+            if stations:
+                persist_stations(stations)
+            warning_records = [
+                record for record in parse_result.records if isinstance(record, Warning)
+            ]
+            if source.key in {"warningsmeteo", "warningshydro"}:
+                history_result = persist_warning_snapshot(
+                    warning_records,
                     source_key=source.key,
-                    change_kind=change_kind,
-                ).inc(count)
-            metrics.warning_history_conflicts.labels(source_key=source.key).inc(
-                history_result.conflicting_duplicates
+                    retrieved_at=fetch.retrieved_at,
+                    parser_warnings=parse_result.warnings,
+                )
+                metrics.warning_history_snapshots.labels(
+                    source_key=source.key,
+                    completeness=history_result.completeness,
+                ).inc()
+                metrics.warning_history_versions.labels(source_key=source.key).inc(
+                    history_result.versions_created
+                )
+                for change_kind, count in history_result.event_kind_counts.items():
+                    metrics.warning_history_events.labels(
+                        source_key=source.key,
+                        change_kind=change_kind,
+                    ).inc(count)
+                metrics.warning_history_conflicts.labels(source_key=source.key).inc(
+                    history_result.conflicting_duplicates
+                )
+            return SourceRefreshResult(
+                source_key=source.key,
+                status="success",
+                record_count=len(normalized_payload),
+                parser_warnings=parse_result.warnings,
             )
+
+        result = await asyncio.to_thread(store_snapshot)
         log_source_fetch(
             source_key=source.key,
             url=fetch.url,
             status="success",
             retrieved_at=fetch.retrieved_at.isoformat(),
-            record_count=len(normalized_payload),
-            parser_warning_count=len(parse_result.warnings),
+            record_count=result.record_count,
+            parser_warning_count=len(result.parser_warnings),
         )
         metrics.source_refreshes.labels(
             source_key=source.key, status="success", stage="complete"
@@ -100,15 +107,13 @@ async def refresh_source(
         metrics.source_refresh_duration.labels(source_key=source.key, status="success").observe(
             time.perf_counter() - started
         )
-        return SourceRefreshResult(
-            source_key=source.key,
-            status="success",
-            record_count=len(normalized_payload),
-            parser_warnings=parse_result.warnings,
-        )
+        return result
     except Exception as exc:
-        error = str(exc)
-        cache.write_error(source_key=source.key, error=error)
+        error = str(exc) or type(exc).__name__
+        try:
+            await asyncio.to_thread(cache.write_error, source_key=source.key, error=error)
+        except OSError as write_error:
+            error = f"{error}. Failed to persist source error: {write_error}"
         if source.key in {"warningsmeteo", "warningshydro"}:
             metrics.warning_history_snapshots.labels(
                 source_key=source.key,
@@ -121,9 +126,7 @@ async def refresh_source(
             retrieved_at=datetime.now(UTC).isoformat(),
             error=error,
         )
-        metrics.source_refreshes.labels(
-            source_key=source.key, status="error", stage=stage
-        ).inc()
+        metrics.source_refreshes.labels(source_key=source.key, status="error", stage=stage).inc()
         metrics.source_refresh_duration.labels(source_key=source.key, status="error").observe(
             time.perf_counter() - started
         )

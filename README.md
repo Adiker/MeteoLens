@@ -27,12 +27,26 @@ Stage 19 public-internet security hardening, Stage 20 production
 observability/backup/recovery, Stage 21 validation plus this alpha tag,
 reviewed Stage 22 hydro basin geometry, and bounded Stage 23 daily CODZ
 hydrological archive backfill, plus Stage 24 prospective warning history and
-change timeline) are implemented. Stages 25-26 remain planned and cover
-performance and PDF reports. See
+change timeline) are implemented. Stage 25 adds measured performance limits,
+source isolation and visible stale-data notices. PDF reports remain planned
+for Stage 26. See
 [TASKS.md](TASKS.md) for the full staged backlog.
 
 The working package name is `meteolens`. Possible future product names:
 PogodoScope, HydroMeteo Atlas, MeteoMapa PL.
+
+## Data freshness and response time
+
+An amber map notice lists stale or unavailable layers. A stale layer can still
+show the last successful retrieval after a timeout. Check the retrieval and
+measurement times in the details panel. An unconfirmed status means the client
+cannot establish freshness. Incomplete warning coverage cannot establish that
+there are no warnings. Consult IMGW-PIB for official warnings.
+
+The chart and expert tools load on demand. A busy API may ask the client to
+retry after one second. Narrow large requests by station, metric, time range,
+layer or bounding box. The [local performance report](docs/release/STAGE_25_PERFORMANCE.md)
+includes the offline load tests and supported workload.
 
 ## What It Does
 

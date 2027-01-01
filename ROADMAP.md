@@ -114,7 +114,7 @@ reviewed WMO OSCAR/Surface coordinate dataset for current IMGW SYNOP stations.
 Stages 0-21 are implemented and documented. Stage 21 published the first
 public alpha tag `v0.1.0-alpha` after current-main validation, reviewed SYNOP
 identifier reconciliation, and the 2026-07-20 automated pre-tag suite. Stages
-22-26 remain planned only.
+22-25 are implemented. Stage 26 remains planned.
 
 ## v7 - Public Alpha Readiness
 
@@ -167,7 +167,7 @@ can resume without treating legally or technically unresolved datasets as done.
 Once hardening and the next hydrology/history features are defined, the final
 planned group focuses on measured scale and shareable reports.
 
-- Stage 25 - Performance and scalability hardening: measure frontend bundle
+- Stage 25 - [Performance and scalability hardening](docs/release/STAGE_25_PERFORMANCE.md) (done). Measured frontend bundle
   size, GeoJSON payloads, API bounds, SQLite indexes, GRIB memory behavior,
   render/import execution paths, startup/cache warmup, resource budgets, and
   load-test thresholds for a single Docker Compose deployment.

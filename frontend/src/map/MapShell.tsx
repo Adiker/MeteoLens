@@ -4,9 +4,9 @@ import maplibregl from "maplibre-gl";
 import { useEffect, useMemo, useRef } from "react";
 
 import { productRenderUrl, type StationFeature } from "../api/client";
-import { useGeometryDatasetsQuery, useMapLayersQuery, useSourcesQuery } from "../api/queries";
+import { useGeometryDatasetsQuery, useMapLayersQuery } from "../api/queries";
 import { useTimelineFrames } from "../hooks/useTimelineFrames";
-import { staleSourceKeys } from "../lib/alertRules";
+import { cacheStatusLabel } from "../lib/format";
 import { loadedGeometryAttributions } from "../lib/geometryAttribution";
 import { CAPTURE_PNG_EVENT, FLY_TO_EVENT, type FlyToDetail } from "../lib/mapBus";
 import { LAYERS, STATION_LAYERS, STATION_TYPE_COLOR, WARNING_LAYERS } from "../lib/layers";
@@ -61,7 +61,14 @@ function applyProductOverlay(map: maplibregl.Map, overlay: ProductOverlay | null
 }
 
 function collection(features: StationFeature[]): GeoJSON.FeatureCollection {
-  return { type: "FeatureCollection", features } as unknown as GeoJSON.FeatureCollection;
+  // The full response remains available to panels, filters and exports.
+  return {
+    type: "FeatureCollection",
+    features: features.map(({ type, id, geometry, properties }) => ({
+      type, id, geometry,
+      properties: { id: properties.id, station_type: properties.station_type },
+    })),
+  };
 }
 
 function selectedFilter(id: string): maplibregl.FilterSpecification {
@@ -116,8 +123,14 @@ export function MapShell() {
   const overlayEnabled = useAppStore((state) => state.timeline.overlayEnabled);
 
   const activeMapLayerKeys = LAYERS.filter((layer) => activeLayers[layer.key]).map((layer) => layer.key);
-  const mapQuery = useMapLayersQuery(activeMapLayerKeys);
-  const sourcesQuery = useSourcesQuery();
+  const mapQuery = useMapLayersQuery(activeMapLayerKeys, true);
+  const issues = (mapQuery.data?.cache ?? []).filter(({ status }) => status.status !== "fresh");
+  const notices = issues.map(({ source_key, status }) =>
+    `${source_key} – ${status.status === "stale" ? "dane nieaktualne" : cacheStatusLabel(status.status)}`,
+  );
+  if (mapQuery.isError || mapQuery.isPaused) {
+    notices.push("Nie udało się odświeżyć mapy. Dane mogą być nieaktualne.");
+  }
   const geometryQuery = useGeometryDatasetsQuery();
   const geometryAttributions = useMemo(
     () => loadedGeometryAttributions(geometryQuery.data?.datasets),
@@ -134,9 +147,11 @@ export function MapShell() {
     return filterStationFeaturesByStaleCache(
       byDelay,
       onlyStaleCache,
-      staleSourceKeys(sourcesQuery.data?.sources ?? []),
+      (mapQuery.data?.cache ?? [])
+        .filter(({ status }) => status.status !== "fresh")
+        .map(({ source_key }) => source_key),
     );
-  }, [mapQuery.data, maxDataDelayMinutes, onlyStaleCache, sourcesQuery.data]);
+  }, [mapQuery.data, maxDataDelayMinutes, onlyStaleCache]);
   const warningFeatures = useMemo(
     () =>
       (mapQuery.data?.layers ?? [])
@@ -144,7 +159,8 @@ export function MapShell() {
         .flatMap((layer) => layer.geojson.features),
     [mapQuery.data],
   );
-  const { activeLayer: timelineLayer, currentFrame } = useTimelineFrames();
+  const { activeLayer: timelineLayer, currentFrame, framesStale } = useTimelineFrames();
+  if (overlayEnabled && framesStale) notices.push("Nieaktualne dane warstwy produktu");
   const productOverlay = useMemo<ProductOverlay | null>(() => {
     if (!overlayEnabled) {
       return null;
@@ -181,6 +197,7 @@ export function MapShell() {
       minZoom: 4,
       maxZoom: 14,
       attributionControl: false,
+      fadeDuration: 0, // No symbol layers need cross-fading.
       preserveDrawingBuffer: true, // required for PNG canvas export
       style: {
         version: 8,
@@ -334,8 +351,8 @@ export function MapShell() {
   }, []);
 
   useEffect(() => {
-    geometryAttributionsRef.current = geometryAttributions;
-  }, [geometryAttributions]);
+    geometryAttributionsRef.current = [...geometryAttributions, ...notices];
+  }, [geometryAttributions, notices]);
 
   // --- Push station features into the map source --------------------------
   useEffect(() => {
@@ -385,7 +402,12 @@ export function MapShell() {
   }, [selection]);
 
   return (
-    <div className="h-full w-full bg-muted">
+    <div className="relative h-full w-full bg-muted">
+      {notices.length > 0 && (
+        <div role="status" className="pointer-events-none absolute inset-x-3 top-3 z-10 rounded bg-amber-100 px-3 py-2 text-xs font-medium text-amber-950 shadow lg:left-[390px] lg:right-16">
+          {notices.join(" · ")}
+        </div>
+      )}
       <div ref={containerRef} className="h-full w-full" aria-label="Mapa MeteoLens" />
     </div>
   );

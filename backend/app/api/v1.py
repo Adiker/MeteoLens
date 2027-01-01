@@ -6,10 +6,10 @@ from math import asin, cos, radians, sin, sqrt
 from typing import Annotated, Any, Literal, NoReturn
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
 from app.core.observability import metrics
@@ -27,7 +27,7 @@ from app.imgw.archive import (
     get_archive_run,
     list_archive_runs,
 )
-from app.imgw.cache import CachedSourcePayload, CacheStatus, SourceCache
+from app.imgw.cache import CacheStatus, SourceCache
 from app.imgw.parsers.utils import SOURCE_TIMEZONE
 from app.imgw.sources import SOURCE_BY_KEY, SOURCE_DEFINITIONS
 from app.normalization.models import (
@@ -52,7 +52,6 @@ from app.services import (
 from app.services.freshness import ALERTING_DISCLAIMER, build_freshness_report
 
 router = APIRouter(prefix="/api/v1", tags=["v1"])
-NORMALIZED_RECORD_ADAPTER = TypeAdapter(NormalizedRecord)
 STATION_SOURCE_KEYS = ("synop", "hydro", "meteo")
 WARNING_SOURCE_KEYS = ("warningsmeteo", "warningshydro")
 WarningChangeKind = Literal[
@@ -725,14 +724,21 @@ def get_freshness_status() -> FreshnessResponse:
     response_model=WarningStationComparisonResponse,
 )
 def compare_warning_station(station_id: str) -> WarningStationComparisonResponse:
-    station = _get_station_or_404(station_id)
+    status = Response()
+    station = _get_station_or_404(station_id, status)
     cache = _source_cache()
-    all_warnings = _warnings_from_cache(cache)
+    states: list[CacheSourceState] = []
+    all_warnings = _warnings_from_cache(cache, states)
     now = datetime.now(UTC)
     active_warnings = [
         warning for warning in all_warnings if _warning_matches(warning, active_at=now)
     ]
-    notes: list[str] = []
+    notes = [
+        f"{state.source_key}: {state.status.status}" for state in states
+        if state.status.status != "fresh"
+    ]
+    if status.headers.get(_SOURCE_STATUS) != "fresh":
+        notes.append(f"{station.source_key}: {status.headers.get(_SOURCE_STATUS)}")
     warnings: list[dict[str, Any]] = []
     if station.lat is not None and station.lon is not None:
         geometry_store = get_geometry_store()
@@ -781,14 +787,12 @@ def get_map_layers(
     requested_layers = _parse_layers(layers)
     bbox_values = _parse_bbox(bbox)
     cache = _source_cache()
-    states = _cache_states(
-        cache,
-        [source for layer in requested_layers for source in layer["source_keys"]],
-    )
+    keys = tuple(dict.fromkeys(key for layer in requested_layers for key in layer["source_keys"]))
+    states: list[CacheSourceState] = []
     now = datetime.now(UTC)
     records = [
         record
-        for record in _records_from_cache(cache, STATION_SOURCE_KEYS + WARNING_SOURCE_KEYS)
+        for record in _records_from_cache(cache, keys, states)
         if not isinstance(record, Warning) or _warning_matches(record, active_at=now)
     ]
     geometry_store = get_geometry_store()
@@ -869,16 +873,20 @@ def list_stations(
 ) -> StationsResponse:
     bbox_values = _parse_bbox(bbox)
     cache = _source_cache()
-    records = _stations_from_cache(cache)
-    stations = [
-        _station_list_item(station)
-        for station in records
-        if _station_matches(station, station_type=station_type, q=q, bbox=bbox_values)
-    ][:limit]
+    states: list[CacheSourceState] = []
+    records = [
+        r for r in _records_from_cache(cache, STATION_SOURCE_KEYS, states) if isinstance(r, Station)
+    ]
+    stations = []
+    for station in records:
+        if _station_matches(station, station_type=station_type, q=q, bbox=bbox_values):
+            stations.append(_station_list_item(station))
+            if len(stations) == limit:
+                break
 
     return StationsResponse(
         generated_at=datetime.now(UTC),
-        cache=_cache_states(cache, STATION_SOURCE_KEYS),
+        cache=states,
         empty_state=_collection_empty_state(
             records,
             stations,
@@ -898,7 +906,7 @@ def compare_stations(
     interval: Literal["raw", "10m", "1h", "1d"] = "raw",
     limit: Annotated[int, Query(ge=1, le=5000)] = 200,
 ) -> CompareResponse:
-    ids = [value.strip() for value in station_ids.split(",") if value.strip()]
+    ids = list(dict.fromkeys(value.strip() for value in station_ids.split(",") if value.strip()))
     if not ids:
         raise HTTPException(
             status_code=422,
@@ -963,8 +971,8 @@ def get_rankings(
 
 
 @router.get("/stations/{station_id}", response_model=StationResponse)
-def get_station(station_id: str) -> StationResponse:
-    station = _get_station_or_404(station_id)
+def get_station(station_id: str, response: Response) -> StationResponse:
+    station = _get_station_or_404(station_id, response)
     latest_observed_at = _latest_observed_at(station.observations)
     return StationResponse(
         generated_at=datetime.now(UTC),
@@ -977,13 +985,16 @@ def get_station(station_id: str) -> StationResponse:
 @router.get("/stations/{station_id}/observations", response_model=ObservationResponse)
 def get_station_observations(
     station_id: str,
+    http_response: Response,
     metric: str | None = None,
     observed_from: Annotated[datetime | None, Query(alias="from")] = None,
     observed_to: Annotated[datetime | None, Query(alias="to")] = None,
     interval: Literal["raw", "10m", "1h", "1d"] = "raw",
     limit: Annotated[int, Query(ge=1, le=5000)] = 500,
 ) -> ObservationResponse:
-    station, history_summary, source = _station_context_for_observations(station_id)
+    station, history_summary, source = _station_context_for_observations(
+        station_id, http_response
+    )
     history = history_service.query_station_history(
         station_id=station_id,
         metric=metric,
@@ -1071,7 +1082,8 @@ def list_warnings(
 ) -> WarningsResponse:
     cache = _source_cache()
     geometry_store = get_geometry_store()
-    records = _warnings_from_cache(cache)
+    states: list[CacheSourceState] = []
+    records = _warnings_from_cache(cache, states)
     warnings = [
         _warning_payload(warning, geometry_store)
         for warning in records
@@ -1090,7 +1102,7 @@ def list_warnings(
     ]
     return WarningsResponse(
         generated_at=datetime.now(UTC),
-        cache=_cache_states(cache, WARNING_SOURCE_KEYS),
+        cache=states,
         empty_state=_collection_empty_state(
             records,
             warnings,
@@ -1102,8 +1114,8 @@ def list_warnings(
 
 
 @router.get("/warnings/{warning_id}", response_model=WarningResponse)
-def get_warning(warning_id: str) -> WarningResponse:
-    warning = _get_warning_or_404(warning_id)
+def get_warning(warning_id: str, response: Response) -> WarningResponse:
+    warning = _get_warning_or_404(warning_id, response)
     geometry_store = get_geometry_store()
     geometry = resolve_warning_geometries(warning, geometry_store)
     return WarningResponse(
@@ -1201,8 +1213,10 @@ def get_location_summary(
     radius_km: Annotated[float, Query(gt=0, le=500)] = 50,
 ) -> LocationSummaryResponse:
     cache = _source_cache()
-    all_stations = _stations_from_cache(cache)
-    all_warnings = _warnings_from_cache(cache)
+    states: list[CacheSourceState] = []
+    records = _records_from_cache(cache, STATION_SOURCE_KEYS + WARNING_SOURCE_KEYS, states)
+    all_stations = [r for r in records if isinstance(r, Station)]
+    all_warnings = [r for r in records if isinstance(r, Warning)]
     stations = [
         station
         for station in all_stations
@@ -1246,7 +1260,7 @@ def get_location_summary(
     cached_records = all_stations + all_warnings
     return LocationSummaryResponse(
         generated_at=now,
-        cache=_cache_states(cache, STATION_SOURCE_KEYS + WARNING_SOURCE_KEYS),
+        cache=states,
         location={"lat": lat, "lon": lon},
         radius_km=radius_km,
         nearest_stations=nearest,
@@ -1271,7 +1285,9 @@ def export_station_observations_csv(
     interval: Literal["raw", "10m", "1h", "1d"] = "raw",
     limit: Annotated[int, Query(ge=1, le=5000)] = 500,
 ) -> PlainTextResponse:
+    status = Response()
     response = get_station_observations(
+        http_response=status,
         station_id=station_id,
         metric=metric,
         observed_from=observed_from,
@@ -1366,6 +1382,7 @@ def export_station_observations_csv(
         buffer.getvalue(),
         media_type="text/csv; charset=utf-8",
         headers={
+            **_source_header(status),
             "Content-Disposition": f'attachment; filename="{station_id}-observations.csv"'
         },
     )
@@ -1380,7 +1397,9 @@ def export_station_observations_json(
     interval: Literal["raw", "10m", "1h", "1d"] = "raw",
     limit: Annotated[int, Query(ge=1, le=5000)] = 500,
 ) -> JSONResponse:
+    status = Response()
     response = get_station_observations(
+        http_response=status,
         station_id=station_id,
         metric=metric,
         observed_from=observed_from,
@@ -1407,6 +1426,7 @@ def export_station_observations_json(
             }
         ),
         headers={
+            **_source_header(status),
             "Content-Disposition": f'attachment; filename="{station_id}-observations.json"'
         },
     )
@@ -1414,7 +1434,8 @@ def export_station_observations_json(
 
 @router.get("/export/station/{station_id}.csv")
 def export_station_csv(station_id: str) -> PlainTextResponse:
-    station = _get_station_or_404(station_id)
+    status = Response()
+    station = _get_station_or_404(station_id, status)
     buffer = StringIO()
     writer = csv.DictWriter(
         buffer,
@@ -1463,13 +1484,17 @@ def export_station_csv(station_id: str) -> PlainTextResponse:
     return PlainTextResponse(
         buffer.getvalue(),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{station.id}.csv"'},
+        headers={
+            **_source_header(status),
+            "Content-Disposition": f'attachment; filename="{station.id}.csv"',
+        },
     )
 
 
 @router.get("/export/station/{station_id}.json")
 def export_station_json(station_id: str) -> JSONResponse:
-    station = _get_station_or_404(station_id)
+    status = Response()
+    station = _get_station_or_404(station_id, status)
     return JSONResponse(
         content=jsonable_encoder(
             {
@@ -1479,7 +1504,10 @@ def export_station_json(station_id: str) -> JSONResponse:
                 "station": station.model_dump(mode="json"),
             }
         ),
-        headers={"Content-Disposition": f'attachment; filename="{station.id}.json"'},
+        headers={
+            **_source_header(status),
+            "Content-Disposition": f'attachment; filename="{station.id}.json"',
+        },
     )
 
 
@@ -1500,7 +1528,7 @@ def export_map_geojson(
     geojson = {
         "type": "FeatureCollection",
         "features": features,
-        "generated_at": datetime.now(UTC),
+        "generated_at": datetime.now(UTC).isoformat(),
         "attribution": ATTRIBUTION,
         "geometry_attributions": _geometry_attributions_for_features(features),
         "processed_notice": PROCESSED_NOTICE,
@@ -1509,7 +1537,7 @@ def export_map_geojson(
         "missing_geometry": missing_geometry,
     }
     return JSONResponse(
-        content=jsonable_encoder(geojson),
+        content=geojson,
         media_type="application/geo+json",
         headers={"Content-Disposition": 'attachment; filename="meteolens-map.geojson"'},
     )
@@ -1533,7 +1561,8 @@ def export_warnings_geojson(
     cache = _source_cache()
     geometry_store = get_geometry_store()
     bbox_values = _parse_bbox(bbox)
-    cached_warnings = _warnings_from_cache(cache)
+    states: list[CacheSourceState] = []
+    cached_warnings = _warnings_from_cache(cache, states)
     warnings = [
         warning
         for warning in cached_warnings
@@ -1579,7 +1608,7 @@ def export_warnings_geojson(
         "processed_notice": PROCESSED_NOTICE,
         "cache": [
             state.model_dump(mode="json")
-            for state in _cache_states(cache, WARNING_SOURCE_KEYS)
+            for state in states
         ],
         "filters": {
             "type": warning_type,
@@ -1900,61 +1929,51 @@ def _cache_states(
     ]
 
 
-def _read_cached_payload(cache: SourceCache, source_key: str) -> CachedSourcePayload | None:
-    try:
-        return cache.read(source_key)
-    except (OSError, ValueError, TypeError) as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "error": {
-                    "code": "cache_invalid",
-                    "message": f"Cached source {source_key} could not be read.",
-                    "source_key": source_key,
-                    "detail": str(exc),
-                }
-            },
-        ) from exc
-
-
 def _records_from_cache(
     cache: SourceCache,
     source_keys: tuple[str, ...],
+    states: list[CacheSourceState],
 ) -> list[NormalizedRecord]:
     records: list[NormalizedRecord] = []
-    for source_key in source_keys:
-        payload = _read_cached_payload(cache, source_key)
-        if payload is None or not payload.normalized_payload:
-            continue
-        for row in payload.normalized_payload:
-            try:
-                records.append(NORMALIZED_RECORD_ADAPTER.validate_python(row))
-            except ValidationError as exc:
-                raise HTTPException(
-                    status_code=503,
-                    detail={
-                        "error": {
-                            "code": "cache_invalid",
-                            "message": (
-                                f"Cached source {source_key} contains invalid normalized records."
-                            ),
-                            "source_key": source_key,
-                            "detail": str(exc),
-                        }
-                    },
-                ) from exc
+    failure = None
+    for key in source_keys:
+        try:
+            payload = cache.snapshot(key)
+            status = cache.snapshot_status(
+                payload, ttl_seconds=SOURCE_BY_KEY[key].default_ttl_seconds
+            )
+            if payload:
+                if payload.source_key != key or any(
+                    record.source_key != key for record in payload.records
+                ):
+                    raise ValueError("Cache file and normalized source keys disagree.")
+                # Geometry is deployment-specific and must never mutate a shared model.
+                records.extend(
+                    row.model_copy()
+                    if isinstance(row, Station) and row.station_type == "synop"
+                    else row
+                    for row in payload.records
+                )
+        except (OSError, ValueError, TypeError) as exc:
+            status = CacheStatus(status="invalid", error=f"Cached source {key} could not be read.")
+            failure = HTTPException(
+                status_code=503,
+                detail={
+                    "error": {
+                        "code": "cache_invalid",
+                        "message": status.error,
+                        "source_key": key,
+                        "detail": str(exc),
+                    }
+                },
+            )
+        states.append(CacheSourceState(source_key=key, status=status))
+    if failure and not records:
+        raise failure
     _apply_reviewed_station_coordinates(
         [record for record in records if isinstance(record, Station)]
     )
     return records
-
-
-def _stations_from_cache(cache: SourceCache) -> list[Station]:
-    return [
-        record
-        for record in _records_from_cache(cache, STATION_SOURCE_KEYS)
-        if isinstance(record, Station)
-    ]
 
 
 def _apply_reviewed_station_coordinates(stations: list[Station]) -> None:
@@ -1987,10 +2006,10 @@ def _apply_reviewed_station_coordinates(stations: list[Station]) -> None:
         ]
 
 
-def _warnings_from_cache(cache: SourceCache) -> list[Warning]:
+def _warnings_from_cache(cache: SourceCache, states: list[CacheSourceState]) -> list[Warning]:
     return [
         record
-        for record in _records_from_cache(cache, WARNING_SOURCE_KEYS)
+        for record in _records_from_cache(cache, WARNING_SOURCE_KEYS, states)
         if isinstance(record, Warning)
     ]
 
@@ -2021,29 +2040,52 @@ def _collection_empty_state(
 
 def _map_layers_have_content(layers: list[MapLayerResponse]) -> bool:
     for layer in layers:
-        if (
-            layer.geojson["features"]
-            or layer.records
-            or layer.missing_geometry
-        ):
+        if layer.geojson["features"] or layer.records or layer.missing_geometry:
             return True
     return False
 
 
-def _get_station_or_404(station_id: str) -> Station:
-    cache = _source_cache()
-    stations = _stations_from_cache(cache)
-    for station in stations:
-        if station.id == station_id:
-            return station
-    _raise_not_found_or_empty(station_id, stations, STATION_SOURCE_KEYS, "station")
+_SOURCE_STATUS = "X-MeteoLens-Cache-Status"
+
+
+def _source_header(response: Response) -> dict[str, str]:
+    if _SOURCE_STATUS in response.headers:
+        return {_SOURCE_STATUS: response.headers[_SOURCE_STATUS]}
+    return {}
+
+
+def _get_record(
+    record_id: str, keys: tuple[str, ...], kind: str, response: Response | None
+) -> NormalizedRecord:
+    states: list[CacheSourceState] = []
+    records = _records_from_cache(_source_cache(), keys, states)
+    statuses = {state.source_key: state.status.status for state in states}
+    for record in records:
+        if record.id == record_id and record.kind == kind:
+            if response is not None:
+                response.headers[_SOURCE_STATUS] = statuses[record.source_key]
+            return record
+    if statuses.get(record_id.partition(":")[0]) == "invalid":
+        raise HTTPException(
+            503,
+            detail={
+                "error": {"code": "cache_invalid", "message": "Requested source could not be read."}
+            },
+        )
+    _raise_not_found_or_empty(record_id, records, keys, kind)
+
+
+def _get_station_or_404(station_id: str, response: Response | None = None) -> Station:
+    record = _get_record(station_id, STATION_SOURCE_KEYS, "station", response)
+    assert isinstance(record, Station)
+    return record
 
 
 def _station_context_for_observations(
-    station_id: str,
+    station_id: str, response: Response | None = None,
 ) -> tuple[Station | None, dict[str, Any], SourceMetadata]:
     try:
-        station = _get_station_or_404(station_id)
+        station = _get_station_or_404(station_id, response)
         return station, {}, station.source
     except HTTPException as exc:
         history_summary = history_service.station_history_summary(station_id)
@@ -2068,13 +2110,10 @@ def _station_context_for_observations(
         )
 
 
-def _get_warning_or_404(warning_id: str) -> Warning:
-    cache = _source_cache()
-    warnings = _warnings_from_cache(cache)
-    for warning in warnings:
-        if warning.id == warning_id:
-            return warning
-    _raise_not_found_or_empty(warning_id, warnings, WARNING_SOURCE_KEYS, "warning")
+def _get_warning_or_404(warning_id: str, response: Response) -> Warning:
+    record = _get_record(warning_id, WARNING_SOURCE_KEYS, "warning", response)
+    assert isinstance(record, Warning)
+    return record
 
 
 def _raise_not_found_or_empty(
@@ -2110,7 +2149,7 @@ def _parse_layers(layers: str | None) -> list[dict[str, Any]]:
     if layers is None or not layers.strip():
         keys = list(MAP_LAYER_DEFINITIONS)
     else:
-        keys = [key.strip() for key in layers.split(",") if key.strip()]
+        keys = list(dict.fromkeys(key.strip() for key in layers.split(",") if key.strip()))
 
     unsupported = [key for key in keys if key not in MAP_LAYER_DEFINITIONS]
     if unsupported:

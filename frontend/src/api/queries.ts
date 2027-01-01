@@ -31,15 +31,18 @@ export function useSourcesQuery() {
   return useQuery({
     queryKey: ["sources"],
     queryFn: fetchSources,
+    refetchInterval: STALE_TIME,
     retry: 1,
     staleTime: STALE_TIME,
   });
 }
 
-export function useMapLayersQuery(layers: LayerKey[]) {
+export function useMapLayersQuery(layers: LayerKey[], poll = false) {
   return useQuery({
     queryKey: ["map-layers", layers],
-    queryFn: () => fetchMapLayers(layers),
+    queryFn: ({ signal }) => fetchMapLayers(layers, signal),
+    refetchInterval: poll ? STALE_TIME : false,
+    gcTime: STALE_TIME,
     enabled: layers.length > 0,
     staleTime: STALE_TIME,
   });
@@ -57,7 +60,7 @@ export function useStationSearchQuery(q: string, type?: StationType) {
   const term = q.trim();
   return useQuery({
     queryKey: ["station-search", term, type ?? null],
-    queryFn: () => fetchStations({ q: term, type, limit: 8 }),
+    queryFn: ({ signal }) => fetchStations({ q: term, type, limit: 8 }, signal),
     enabled: term.length >= 2,
     staleTime: STALE_TIME,
   });
@@ -65,6 +68,7 @@ export function useStationSearchQuery(q: string, type?: StationType) {
 
 export function useStationQuery(id: string | null) {
   return useQuery({
+    refetchInterval: STALE_TIME,
     queryKey: ["station", id],
     queryFn: () => fetchStation(id as string),
     enabled: Boolean(id),
@@ -73,8 +77,9 @@ export function useStationQuery(id: string | null) {
 
 export function useObservationsQuery(id: string | null, metric?: string) {
   return useQuery({
+    refetchInterval: STALE_TIME,
     queryKey: ["observations", id, metric ?? null],
-    queryFn: () => fetchObservations(id as string, { metric, limit: 5000 }),
+    queryFn: ({ signal }) => fetchObservations(id as string, { metric, limit: 5000 }, signal),
     enabled: Boolean(id),
   });
 }
@@ -104,6 +109,7 @@ export function activeAtBucket(): string {
 
 export function useWarningQuery(id: string | null) {
   return useQuery({
+    refetchInterval: STALE_TIME,
     queryKey: ["warning", id],
     queryFn: () => fetchWarning(id as string),
     enabled: Boolean(id),
@@ -136,6 +142,7 @@ export function useWarningHistoryQuery(historyId: string | null) {
 
 export function useLocationSummaryQuery(location: { lat: number; lon: number } | null) {
   return useQuery({
+    refetchInterval: STALE_TIME,
     queryKey: ["location-summary", location],
     queryFn: () => fetchLocationSummary({ lat: location!.lat, lon: location!.lon }),
     enabled: Boolean(location),
@@ -144,6 +151,7 @@ export function useLocationSummaryQuery(location: { lat: number; lon: number } |
 
 export function useMapTimelineQuery() {
   return useQuery({
+    refetchInterval: STALE_TIME,
     queryKey: ["map-timeline"],
     queryFn: fetchMapTimeline,
     staleTime: STALE_TIME,
@@ -152,6 +160,7 @@ export function useMapTimelineQuery() {
 
 export function useProductFramesQuery(productId: string | null, limit = 500, offset = 0) {
   return useQuery({
+    refetchInterval: STALE_TIME,
     queryKey: ["product-frames", productId, limit, offset],
     queryFn: () => fetchProductFrames(productId as string, { limit, offset }),
     enabled: Boolean(productId),
@@ -161,6 +170,7 @@ export function useProductFramesQuery(productId: string | null, limit = 500, off
 
 export function useFreshnessQuery() {
   return useQuery({
+    refetchInterval: STALE_TIME,
     queryKey: ["freshness"],
     queryFn: fetchFreshnessStatus,
     staleTime: STALE_TIME,

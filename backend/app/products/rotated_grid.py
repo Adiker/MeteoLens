@@ -6,6 +6,7 @@ are the standard rotated-pole spherical transforms used by COSMO/CORDEX.
 """
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
@@ -124,6 +125,17 @@ def resample_to_mercator(
         raise ValueError(
             f"values shape {values.shape} does not match grid {(spec.nj, spec.ni)}."
         )
+    indices, bounds = _mercator_indices(spec, width)
+    grid = values.ravel()[indices].astype(np.float64, copy=False)
+    grid[indices < 0] = np.nan
+    return grid, bounds
+
+
+@lru_cache(maxsize=1)
+def _mercator_indices(
+    spec: RotatedGridSpec, width: int
+) -> tuple[np.ndarray, tuple[float, float, float, float]]:
+    """Reuse only pixel-to-cell mapping. Never retain weather values."""
     west, south, east, north = true_bounds(spec)
     y_north = _mercator_y(north)
     y_south = _mercator_y(south)
@@ -133,18 +145,20 @@ def resample_to_mercator(
     lon = np.linspace(west, east, width)
     y = np.linspace(y_north, y_south, height)
     lat = _inverse_mercator_y(y)
-    lat_grid, lon_grid = np.meshgrid(lat, lon, indexing="ij")
-
-    rlat, rlon = true_to_rotated(
-        lat_grid, lon_grid, pole_lat=spec.pole_lat, pole_lon=spec.pole_lon
-    )
-    i = np.rint((rlon - spec.first_lon) / spec.dlon).astype(np.int64)
-    j = np.rint((rlat - spec.first_lat) / spec.dlat).astype(np.int64)
-    inside = (i >= 0) & (i < spec.ni) & (j >= 0) & (j < spec.nj)
-
-    grid = np.full(lat_grid.shape, np.nan)
-    grid[inside] = values[j[inside], i[inside]]
-    return grid, (west, south, east, north)
+    indices = np.empty((height, width), dtype=np.int32)
+    # Bound trigonometry temporaries independently of requested image height.
+    for start in range(0, height, 128):
+        block = indices[start : start + 128]
+        rlat, rlon = true_to_rotated(
+            lat[start : start + 128, None], lon[None, :],
+            pole_lat=spec.pole_lat, pole_lon=spec.pole_lon,
+        )
+        i = np.rint((rlon - spec.first_lon) / spec.dlon).astype(np.int64)
+        j = np.rint((rlat - spec.first_lat) / spec.dlat).astype(np.int64)
+        inside = (i >= 0) & (i < spec.ni) & (j >= 0) & (j < spec.nj)
+        block[:] = np.where(inside, j * spec.ni + i, -1)
+    indices.flags.writeable = False
+    return indices, (west, south, east, north)
 
 
 def _wrap_lon(lon: np.ndarray) -> np.ndarray:
